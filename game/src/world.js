@@ -69,27 +69,46 @@ function systemName(rand, used) {
 
 function makePlanetVisual(rand) {
   const tint = PLANET_TINTS[Math.floor(rand() * PLANET_TINTS.length)];
+  const giant = rand() < 0.35;
   return {
-    radius: 26 + rand() * 30,
+    radius: giant ? 62 + rand() * 34 : 30 + rand() * 30,
     light: tint[0],
     dark: tint[1],
-    ringed: rand() < 0.3,
+    ringed: giant ? rand() < 0.75 : rand() < 0.22,
     bandSeed: rand() * 100,
-    orbitRadius: 90 + rand() * 150,
+    orbitRadius: 110 + rand() * 170,
     orbitAngle: rand() * Math.PI * 2,
   };
 }
 
-function makeStationMarket(rand) {
+// Distance pays: far docks bid hard for survey data and relic
+// artifacts hauled out of the deep dark, while comet ice is dear
+// near home and cheap where comets crowd the lanes. The gradient
+// is seeded, so the chart's richest road is the longest one.
+function makeStationMarket(rand, reach) {
   const prices = {};
+  const reachScale = {
+    ice: 1.3 - reach * 0.55,
+    ore: 0.9 + reach * 0.35,
+    data: 0.75 + reach * 0.95,
+    artifact: 0.7 + reach * 1.35,
+  };
   for (const commodity of COMMODITIES) {
-    prices[commodity.id] = Math.max(3, Math.round(commodity.base * (0.55 + rand() * 1.15)));
+    const scaled = commodity.base * reachScale[commodity.id] * (0.7 + rand() * 0.7);
+    prices[commodity.id] = Math.max(3, Math.round(scaled));
   }
   return {
     prices,
-    fuelPrice: Math.round((0.7 + rand() * 0.9) * 10) / 10,
+    fuelPrice: Math.round((0.7 + rand() * 0.9 + reach * 0.5) * 10) / 10,
     repairPrice: Math.round((0.5 + rand() * 0.6) * 10) / 10,
+    reach,
   };
+}
+
+export function richnessLabel(reach) {
+  if (reach > 0.72) return 'deep-dark prices';
+  if (reach > 0.42) return 'frontier prices';
+  return 'home-lane prices';
 }
 
 export function buildSector(seed) {
@@ -116,14 +135,19 @@ export function buildSector(seed) {
       starRadius: 15 + rand() * 13,
       planets: [makePlanetVisual(rand), makePlanetVisual(rand)],
       charted: false,
+      deepSurveyed: false,
       landed: false,
       samplesLeft: kind === 'planet' ? 3 : 0,
       iceLeft: kind === 'comet' ? 2 : 0,
       reward: Math.round(30 + reach * 110),
       dataValue: Math.round(2 + reach * 8),
+      reach,
+      revealed: false,
+      living: false,
+      fuelSource: false,
       discovery: DISCOVERY_TEXT[kind][Math.floor(rand() * DISCOVERY_TEXT[kind].length)],
       upgrade: null,
-      market: kind === 'station' ? makeStationMarket(rand) : null,
+      market: kind === 'station' ? makeStationMarket(rand, reach) : null,
       contractsOffered: [],
     });
   }

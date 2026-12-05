@@ -20,12 +20,14 @@ function spawnDrone(state, combat) {
   const ship = state.ship;
   const angle = Math.random() * Math.PI * 2;
   const dist = 620 + Math.random() * 200;
+  const hp = 3 + Math.floor(Math.random() * 2);
   combat.drones.push({
     x: ship.x + Math.cos(angle) * dist,
     y: ship.y + Math.sin(angle) * dist,
     vx: 0,
     vy: 0,
-    hp: 3 + Math.floor(Math.random() * 2),
+    hp,
+    maxHp: hp,
     fireTimer: 1 + Math.random(),
     wobble: Math.random() * Math.PI * 2,
   });
@@ -87,7 +89,8 @@ function stepDrones(state, combat, dt) {
       state.audio.enemyShoot();
     }
     if (dist < 34) {
-      damageShip(ship, 10);
+      const hurt = damageShip(ship, 10);
+      state.shake = Math.max(state.shake || 0, hurt > 0 ? 0.55 : 0.3);
       explode(combat, drone.x, drone.y, false);
       combat.drones.splice(i, 1);
       state.audio.hit();
@@ -110,7 +113,7 @@ function stepBullets(state, combat, dt) {
       let consumed = false;
       for (let j = combat.drones.length - 1; j >= 0; j--) {
         const drone = combat.drones[j];
-        if (Math.hypot(drone.x - bullet.x, drone.y - bullet.y) < 24) {
+        if (Math.hypot(drone.x - bullet.x, drone.y - bullet.y) < 36) {
           drone.hp -= bullet.damage;
           consumed = true;
           if (drone.hp <= 0) {
@@ -118,6 +121,7 @@ function stepBullets(state, combat, dt) {
             const salvage = 18 + Math.floor(Math.random() * 22);
             state.credits += salvage;
             const gotRelic = Math.random() < 0.35 && addCargo(ship, 'artifact', 1) > 0;
+            if (gotRelic) state.relics = (state.relics || 0) + 1;
             state.log.unshift({
               title: 'Drone destroyed',
               detail: `Salvage +${salvage} cr${gotRelic ? ' · relic artifact recovered' : ''}`,
@@ -134,7 +138,10 @@ function stepBullets(state, combat, dt) {
       }
       if (consumed) combat.bullets.splice(i, 1);
     } else if (Math.hypot(ship.x - bullet.x, ship.y - bullet.y) < 22 && !ship.dockedAt && !ship.landedAt) {
-      damageShip(ship, bullet.damage);
+      const hurt = damageShip(ship, bullet.damage);
+      // A hit the shield drinks still rattles the frame; one that
+      // bites the hull rattles it harder.
+      state.shake = Math.max(state.shake || 0, hurt > 0 ? 0.5 : 0.28);
       explode(combat, bullet.x, bullet.y, false);
       state.audio.hit();
       combat.bullets.splice(i, 1);
@@ -162,6 +169,7 @@ export function stepAsteroidCollisions(state, dt) {
         ship.vy = pushY * Math.max(40, speed * 0.4);
         if (speed > 55) {
           const hurt = damageShip(ship, Math.min(16, speed * 0.07));
+          state.shake = Math.max(state.shake || 0, hurt > 0 ? 0.6 : 0.25);
           if (hurt > 0) {
             state.audio.crash();
             state.banner = {

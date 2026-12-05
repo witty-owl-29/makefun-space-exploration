@@ -84,6 +84,7 @@ export function trySalvageWreck(state) {
       const credits = 30 + Math.floor(Math.random() * 40);
       state.credits += credits;
       const relic = addCargo(ship, 'artifact', 1);
+      if (relic) state.relics = (state.relics || 0) + 1;
       const ore = addCargo(ship, 'ore', 1);
       state.log.unshift({
         title: `${wreck.name} salvaged`,

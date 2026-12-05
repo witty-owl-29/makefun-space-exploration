@@ -6,7 +6,8 @@ import {
   HOME_X, HOME_Y, buildAsteroidBelts, buildHaulers, buildSector,
   buildWrecks, stepBelts, stepHaulers,
 } from './world.js';
-import { createShip, stepShip } from './ship.js';
+import { applyGravitySlingshot, createShip, stepShip } from './ship.js';
+import { planRoute } from './route.js';
 import { createInput } from './input.js';
 import {
   CHART_TARGET, completeDiscovery, interactPress, liftOff, logDiscovery,
@@ -43,17 +44,25 @@ function freshExpedition() {
     haulers: buildHaulers(systems, seed),
     wrecks: buildWrecks(seed),
     ship: createShip(HOME_X, HOME_Y),
-    scanner: { range: 300, target: null, progress: 0, pulse: 0, mining: null, mineProgress: 0 },
+    scanner: { range: 300, target: null, progress: 0, pulse: 0, mining: null, mineProgress: 0, deepSurvey: false },
     combat: createCombat(),
     events: createEvents(),
     contract: null,
     rover: null,
     mapOpen: false,
+    codexOpen: false,
+    revealRadius: 0,
+    efficiencies: 0,
+    biosurveyUnlocked: false,
+    discoveryMoment: null,
+    shake: 0,
     dockMessage: '',
     audio,
     credits: 90,
     data: 0,
     charted: 0,
+    relics: 0,
+    holdScan: false,
     day: 1,
     timeLeft: MISSION_SECONDS,
     log: [],
@@ -62,7 +71,7 @@ function freshExpedition() {
     nearby: null,
     scanHeld: false,
     outcome: null,
-    objective: `Chart ${CHART_TARGET} systems. Trade, haul, fight — fuel is a decision.`,
+    objective: `Chart ${CHART_TARGET} systems and recover 3 relics. Trade, haul, fight — fuel is a decision.`,
     camera: { x: 0, y: 0 },
     lowFuelWarned: false,
   };
@@ -156,6 +165,9 @@ function handleActions() {
   if (input.consumePress('KeyM')) {
     state.mapOpen = !state.mapOpen;
   }
+  if (input.consumePress('KeyB')) {
+    state.codexOpen = !state.codexOpen;
+  }
   if (state.ship.dockedAt) {
     handleDockKeys();
     state.scanHeld = false;
@@ -181,11 +193,18 @@ function step(dt) {
   if (!running) return;
   input.refresh();
   handleActions();
-  if (state.mapOpen) return;
+  if (state.mapOpen || state.codexOpen) return;
   if (state.ship.landedAt && state.rover) {
     stepRover(state, state.rover, input, dt);
   } else {
     stepShip(state.ship, input, dt);
+    applyGravitySlingshot(state.ship, state.systems, dt);
+    const trail = state.ship.trail;
+    const lastTrail = trail[trail.length - 1];
+    if (!lastTrail || Math.hypot(state.ship.x - lastTrail.x, state.ship.y - lastTrail.y) > 7) {
+      trail.push({ x: state.ship.x, y: state.ship.y });
+      if (trail.length > 46) trail.shift();
+    }
   }
   if (shotMode === 'cover') {
     state.ship.thrusting = true;
@@ -249,110 +268,214 @@ document.getElementById('best-score-line').textContent =
   loadBestScore() > 0 ? `Best chart score so far: ${loadBestScore()}` : '';
 
 // Screenshot staging: deterministic, honest states of the real game so
-// the maker's screenshots show expeditions actually flown — a crowded
-// cover frame, a belt fight, the rover at work, and the full chart.
+// the maker's screenshots show expeditions actually flown — a giant
+// ringed world under deep survey on the cover, a belt fight with the
+// shield drinking hits, the rover working a crystal field, and the
+// full chart with its planned road home.
+function pickHeroPlanet(state) {
+  const planets = state.systems.filter((s) => s.kind === 'planet');
+  let best = planets[0];
+  let bestScore = -Infinity;
+  for (const planet of planets) {
+    let nearestBelt = Infinity;
+    for (const belt of state.belts) {
+      nearestBelt = Math.min(nearestBelt, Math.hypot(planet.x - belt.x, planet.y - belt.y));
+    }
+    let nearestStation = Infinity;
+    for (const system of state.systems) {
+      if (system.kind !== 'station') continue;
+      nearestStation = Math.min(nearestStation, Math.hypot(planet.x - system.x, planet.y - system.y));
+    }
+    const giantBonus = planet.planets[0].ringed ? 500 : 0;
+    const framed = planet.x > 1000 && planet.x < 4200 && planet.y > 620 && planet.y < 2980;
+    const score = Math.min(nearestBelt, nearestStation) + giantBonus +
+      planet.planets[0].radius * 4 + (framed ? 0 : -100000);
+    if (score > bestScore) {
+      bestScore = score;
+      best = planet;
+    }
+  }
+  return best;
+}
+
 function stageShot(mode) {
   restart();
   const byKind = (kind) => state.systems.filter((s) => s.kind === kind);
-  const planets = byKind('planet');
-  const stations = byKind('station');
-  const planet = planets[0];
-  const station = stations[0];
+  const station = byKind('station')[0];
   const ruin = byKind('ruin')[0];
   const comet = byKind('comet')[0];
   const anomaly = byKind('anomaly')[0];
-  const preChart = [station, ruin, comet, planet, anomaly].filter(Boolean);
-  for (const system of preChart) completeDiscovery(state, system);
+  const hero = pickHeroPlanet(state);
+  hero.planets[0].ringed = true;
+  hero.planets[0].radius = 96;
+  const chartDays = mode === 'rover' ? [1, 2, 2, 3, 3] : [2, 2, 3, 3, 4];
+  const preChart = [station, comet, ruin, anomaly, hero].filter(Boolean);
+  preChart.forEach((system, i) => {
+    state.day = chartDays[i] || 4;
+    completeDiscovery(state, system);
+  });
   state.outcome = null;
+  state.day = 4;
   if (station) {
     refreshContractBoard(state, station);
     acceptContract(state, station, 0);
   }
   state.ship.cargo.ore = 2;
   state.ship.cargo.ice = 1;
-  state.ship.cargo.artifact = 1;
-  if (mode === 'cover' && station && planet) {
-    const belt = state.belts[0];
-    const nearPlanet = planets.reduce((best, p) => {
-      const score = Math.abs(p.y - station.y) * 2 + Math.hypot(p.x - station.x, p.y - station.y);
-      const bestScore = Math.abs(best.y - station.y) * 2 + Math.hypot(best.x - station.x, best.y - station.y);
-      return score < bestScore ? p : best;
+  state.ship.cargo.artifact = Math.max(1, state.ship.cargo.artifact);
+  state.ship.fuel = 132;
+  state.ship.hull = 86;
+  state.timeLeft = 402;
+  if (mode === 'cover') {
+    state.ship.x = hero.x - 80;
+    state.ship.y = hero.y + 15;
+    const planetWorldX = state.ship.x + 140;
+    const planetWorldY = state.ship.y + 45;
+    const orbitDx = planetWorldX - hero.x;
+    const orbitDy = (planetWorldY - hero.y) / 0.62;
+    hero.planets[0].orbitRadius = Math.hypot(orbitDx, orbitDy);
+    hero.planets[0].orbitAngle = Math.atan2(orbitDy, orbitDx);
+    hero.planets[1].radius = Math.min(hero.planets[1].radius, 32);
+    hero.planets[1].orbitRadius = 215;
+    hero.planets[1].orbitAngle = hero.planets[0].orbitAngle + 2.4;
+    state.ship.angle = 0.42;
+    state.ship.vx = 72;
+    state.ship.vy = 34;
+    state.ship.thrusting = true;
+    state.ship.trail = Array.from({ length: 26 }, (_, i) => {
+      const t = i / 25;
+      return {
+        x: state.ship.x - 300 + t * 300,
+        y: state.ship.y + 150 - t * 165 + Math.sin(t * 2.6) * 26,
+      };
     });
-    state.ship.x = (station.x + nearPlanet.x) / 2 + 60;
-    state.ship.y = (station.y + nearPlanet.y) / 2 - 10;
-    state.ship.angle = Math.atan2(nearPlanet.y - state.ship.y, nearPlanet.x - state.ship.x);
-    state.ship.vx = Math.cos(state.ship.angle) * 120;
-    state.ship.vy = Math.sin(state.ship.angle) * 120;
-    state.ship.fuel = 132;
-    state.ship.hull = 86;
-    state.timeLeft = 402;
+    state.holdScan = true;
     if (state.banner) state.banner.ttl = 99;
-    state.combat.drones.push({
-      x: state.ship.x - 350, y: state.ship.y + 60, vx: 30, vy: -10, hp: 4, fireTimer: 9, wobble: 1,
-    });
-    state.haulers[0].x = state.ship.x - 310;
-    state.haulers[0].y = state.ship.y + 130;
-    state.haulers[0].angle = 0.6;
+    // The cover carries the whole loop in one frame: the find
+    // landing (moment flash + card with its effect) and the codex
+    // open below it, listing what earlier finds changed.
+    state.codexOpen = true;
+    state.ship.thrustGlow = 1;
+    if (state.discoveryMoment) state.discoveryMoment.ttl = 99;
+    state.haulers[0].x = state.ship.x - 170;
+    state.haulers[0].y = state.ship.y + 285;
+    state.haulers[0].angle = 0.35;
     state.haulers[0].trail = Array.from({ length: 12 }, (_, i) => ({
-      x: state.haulers[0].x - i * 14, y: state.haulers[0].y - i * 9,
+      x: state.haulers[0].x - i * 15, y: state.haulers[0].y - i * 5,
     }));
-    belt.rocks.slice(0, 7).forEach((rock, i) => {
-      rock.x = state.ship.x - 330 + i * 105;
-      rock.y = state.ship.y + 275 - (i % 3) * 55;
+    const stagedRocks = [[-520, 250], [-430, 300], [-560, 150]];
+    state.belts[0].rocks.forEach((rock, i) => {
+      if (i < stagedRocks.length) {
+        rock.x = state.ship.x + stagedRocks[i][0];
+        rock.y = state.ship.y + stagedRocks[i][1];
+        rock.r = 11 + i * 3;
+      } else {
+        rock.x = state.belts[0].x + 950;
+        rock.y = state.belts[0].y + 750;
+      }
     });
-    state.wrecks[0].x = state.ship.x + 240;
-    state.wrecks[0].y = state.ship.y + 265;
+    state.wrecks[0].x = state.ship.x + 185;
+    state.wrecks[0].y = state.ship.y + 285;
   }
   if (mode === 'combat') {
-    const belt = state.belts[0];
+    const belt = state.belts.reduce((best, candidate) => {
+      const nearSystems = (b) => state.systems.filter(
+        (s) => Math.hypot(s.x - b.x, s.y - b.y) < 780,
+      ).length;
+      return nearSystems(candidate) < nearSystems(best) ? candidate : best;
+    });
     state.ship.x = belt.x - 180;
     state.ship.y = belt.y + 90;
-    state.ship.angle = -0.4;
-    state.ship.vx = 90;
-    state.ship.vy = -40;
+    state.ship.angle = Math.atan2(-120, 150);
+    state.ship.vx = 80;
+    state.ship.vy = -35;
     state.ship.fuel = 88;
-    state.ship.shield = 22;
-    state.ship.shieldFlash = 0.45;
+    state.ship.shield = 19;
+    state.ship.shieldFlash = 0.55;
+    state.ship.thrusting = true;
+    state.ship.thrustGlow = 0.85;
+    state.shake = 0.32;
     state.timeLeft = 310;
+    state.day = 5;
     state.combat.drones.push(
-      { x: state.ship.x + 260, y: state.ship.y - 150, vx: -40, vy: 20, hp: 3, fireTimer: 0.4, wobble: 0.5 },
-      { x: state.ship.x + 340, y: state.ship.y + 60, vx: -30, vy: -15, hp: 5, fireTimer: 0.8, wobble: 2 },
+      { x: state.ship.x + 150, y: state.ship.y - 120, vx: -30, vy: 25, hp: 3, maxHp: 4, fireTimer: 9, wobble: 0.5 },
+      { x: state.ship.x + 190, y: state.ship.y + 55, vx: -25, vy: -10, hp: 5, maxHp: 5, fireTimer: 9, wobble: 2 },
     );
     state.combat.bullets.push(
-      { x: state.ship.x + 120, y: state.ship.y - 60, vx: 560, vy: -220, ttl: 0.9, friendly: true, damage: 1 },
-      { x: state.ship.x + 190, y: state.ship.y - 95, vx: 560, vy: -220, ttl: 0.8, friendly: true, damage: 1 },
-      { x: state.ship.x + 150, y: state.ship.y - 40, vx: -340, vy: 120, ttl: 0.8, friendly: false, damage: 6 },
+      { x: state.ship.x + 34, y: state.ship.y - 27, vx: 485, vy: -388, ttl: 1.06, friendly: true, damage: 1 },
+      { x: state.ship.x + 70, y: state.ship.y - 56, vx: 485, vy: -388, ttl: 0.9, friendly: true, damage: 1 },
+      { x: state.ship.x + 104, y: state.ship.y - 83, vx: 485, vy: -388, ttl: 0.8, friendly: true, damage: 1 },
+      { x: state.ship.x + 120, y: state.ship.y + 22, vx: 560, vy: 140, ttl: 0.8, friendly: true, damage: 1 },
+      { x: state.ship.x + 105, y: state.ship.y + 18, vx: -390, vy: -60, ttl: 0.8, friendly: false, damage: 6 },
     );
-    state.combat.explosions.push({ x: state.ship.x + 300, y: state.ship.y - 180, ttl: 0.62, big: true });
-    state.banner = { title: '⚠ Pirate drones in the belt', detail: 'Shield drinking the hits — cannon answering', ttl: 99 };
+    state.combat.explosions.push({ x: state.ship.x + 178, y: state.ship.y - 148, ttl: 0.62, big: true });
+    const stagedRocks = [[-430, -230], [-390, 230], [310, 270], [-530, 30], [230, -290]];
+    belt.rocks.forEach((rock, i) => {
+      if (i < stagedRocks.length) {
+        rock.x = state.ship.x + stagedRocks[i][0];
+        rock.y = state.ship.y + stagedRocks[i][1];
+        rock.r = 13 + (i % 3) * 4;
+      } else {
+        rock.x = belt.x + 950;
+        rock.y = belt.y + 750;
+      }
+    });
+    state.banner = { title: 'Pirate drones in the belt', detail: 'Shield drinking the hits — cannon answering', ttl: 99 };
+    state.discoveryMoment = null;
   }
-  if (mode === 'rover' && planet) {
-    state.ship.x = planet.x + 60;
-    state.ship.y = planet.y;
+  if (mode === 'rover') {
+    state.day = 3;
+    state.timeLeft = 455;
+    state.ship.x = hero.x + 60;
+    state.ship.y = hero.y;
     stepScan(state, 0.016);
     tryLanding(state);
     if (state.rover) {
-      state.rover.x = 560;
-      state.rover.vx = 120;
+      state.rover.x = 470;
+      state.rover.vx = 130;
       state.rover.facing = 1;
       state.rover.wheelSpin = 3;
+      const crystalXs = [650, 750, 830];
+      state.rover.crystals.forEach((crystal, i) => {
+        crystal.x = crystalXs[i] || crystal.x;
+      });
       state.rover.crystals[0].taken = true;
-      planet.samplesLeft = Math.max(0, planet.samplesLeft - 1);
+      hero.samplesLeft = Math.max(0, hero.samplesLeft - 1);
       state.rover.gathered = 1;
+      const rockXs = [150, 300, 950, 1120, 60];
+      state.rover.rocks.forEach((rock, i) => {
+        rock.x = rockXs[i] || rock.x;
+        rock.r = 20 + (i % 3) * 4;
+      });
+      const craterXs = [240, 540, 1020];
+      state.rover.craters.forEach((crater, i) => {
+        crater.x = craterXs[i] || crater.x;
+      });
       state.rover.dust = [
-        { x: 525, y: 578, ttl: 0.4 }, { x: 505, y: 584, ttl: 0.3 },
+        { x: 435, y: 0, ttl: 0.45 }, { x: 415, y: 4, ttl: 0.35 }, { x: 400, y: 8, ttl: 0.28 },
       ];
     }
     state.timeLeft = 455;
+    state.day = 3;
+    state.banner = null;
+    state.discoveryMoment = null;
   }
   if (mode === 'map') {
+    const extra = state.systems.filter((s) => !s.charted && s.kind !== 'anomaly').slice(0, 3);
+    for (const system of extra) completeDiscovery(state, system);
+    state.outcome = null;
     state.mapOpen = true;
-    state.ship.x = station ? station.x - 500 : 1600;
-    state.ship.y = station ? station.y + 300 : 1600;
-    state.ship.fuel = 96;
+    state.ship.x = 720;
+    state.ship.y = 1920;
+    // Fuel deliberately thin: the range ring falls short of the
+    // far signals and the route plan warns of stranded risk —
+    // the chart arguing for a refuel stop, in one frame.
+    state.ship.fuel = 58;
     state.timeLeft = 288;
+    state.day = 6;
+    state.banner = null;
+    state.discoveryMoment = null;
   }
-  if (mode !== 'cover' && mode !== 'combat') state.banner = null;
   stepScan(state, 0.016);
   stepHaulers(state.haulers, 0.016);
 }
@@ -383,9 +506,17 @@ window.__game = {
   fire: () => firePlayerShot(state, state.combat),
   spawnDroneNear: () => {
     state.combat.drones.push({
-      x: state.ship.x + 150, y: state.ship.y, vx: 0, vy: 0, hp: 2, fireTimer: 99, wobble: 0,
+      x: state.ship.x + 150, y: state.ship.y, vx: 0, vy: 0, hp: 2, maxHp: 2, fireTimer: 99, wobble: 0,
     });
     return state.combat.drones.length;
+  },
+  route: () => planRoute(state),
+  codex: () => ({ entries: state.systems.filter((s) => s.charted).length, gains: state.efficiencies, biosurvey: state.biosurveyUnlocked, reveal: state.revealRadius }),
+  discover: (kind) => {
+    const system = state.systems.find((s) => s.kind === kind && !s.charted);
+    if (!system) return null;
+    completeDiscovery(state, system);
+    return system.name;
   },
   land: () => {
     const planet = state.systems.find((s) => s.kind === 'planet');

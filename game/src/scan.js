@@ -10,10 +10,13 @@ import { addCargo, applyUpgrade } from './ship.js';
 import { mineNearestRock } from './combat.js';
 import { trySalvageWreck } from './events.js';
 import { createRoverRun, roverAtLander } from './rover.js';
+import { applyDiscoveryEffect, codexFactsFor, planetClassFor } from './codex.js';
 
 export const BASE_SCAN_RANGE = 300;
 export const SCAN_SECONDS = 1.15;
 export const CHART_TARGET = 10;
+export const RELIC_TARGET = 3;
+const DEEP_SURVEY_SECONDS = 1.6;
 const ICE_FUEL = 34;
 const MINE_SECONDS = 1.4;
 
@@ -37,9 +40,13 @@ export function stepScan(state, dt) {
   const range = effectiveScanRange(state);
   const near = nearestSystem(systems, ship.x, ship.y, range);
   state.nearby = near;
-  if (state.holdScan && near && !near.system.charted) {
+  scanner.deepSurvey = false;
+  if (state.holdScan && near &&
+      (!near.system.charted ||
+        (near.system.kind === 'planet' && !near.system.deepSurveyed))) {
     scanner.target = near.system;
-    scanner.progress = 0.62;
+    scanner.progress = 0.68;
+    scanner.deepSurvey = near.system.charted;
     return;
   }
   if (ship.landedAt || ship.dockedAt) {
@@ -64,6 +71,19 @@ export function stepScan(state, dt) {
   }
   scanner.mining = null;
   scanner.mineProgress = Math.max(0, scanner.mineProgress - dt);
+  if (near && near.system.charted && near.system.kind === 'planet' &&
+      !near.system.deepSurveyed && state.scanHeld) {
+    scanner.target = near.system;
+    scanner.deepSurvey = true;
+    scanner.progress += dt / DEEP_SURVEY_SECONDS;
+    if (scanner.progress >= 1) {
+      completeDeepSurvey(state, near.system);
+      scanner.progress = 0;
+      scanner.target = null;
+      scanner.deepSurvey = false;
+    }
+    return;
+  }
   if (!near || near.system.charted) {
     scanner.target = null;
     scanner.progress = 0;
@@ -91,24 +111,72 @@ export function logDiscovery(state, title, detail) {
 
 export function completeDiscovery(state, system) {
   system.charted = true;
+  system.chartedDay = state.day;
   state.charted += 1;
   state.credits += system.reward;
   state.data += system.dataValue;
+  const chips = [`+${system.reward} cr`, `+${system.dataValue} data`];
   let detail = `${system.discovery} · +${system.reward} cr · +${system.dataValue} data`;
+  const effect = applyDiscoveryEffect(state, system);
+  if (effect) {
+    detail += ` · ${effect.name}`;
+    chips.push(effect.name);
+  }
   if (system.kind === 'anomaly' && addCargo(state.ship, 'data', 1) > 0) {
     detail += ' · +1 survey data pack';
+    chips.push('+1 data pack');
   }
   if (system.kind === 'ruin' && addCargo(state.ship, 'artifact', 1) > 0) {
     detail += ' · +1 relic artifact';
+    state.relics = (state.relics || 0) + 1;
+    chips.push(`Relic ${state.relics}/${RELIC_TARGET}`);
   }
   if (system.upgrade) {
-    detail += ' · ' + applyUpgrade(state.ship, system.upgrade);
+    const fitted = applyUpgrade(state.ship, system.upgrade);
+    detail += ' · ' + fitted;
+    chips.push(fitted.split(' — ')[0] + ' fitted');
     if (system.upgrade === 'scanner') widenScanner(state.scanner);
   }
   logDiscovery(state, `${system.name} charted`, detail);
+  state.banner = {
+    title: `${system.name} charted`,
+    detail,
+    ttl: 5,
+    card: {
+      systemName: system.name,
+      className: planetClassFor(system),
+      facts: codexFactsFor(system),
+      chips,
+      planet: system.planets[0],
+      effect,
+    },
+  };
+  // The discovery moment: a full-width flash the eye cannot miss,
+  // so a find lands like an event, not a footnote.
+  state.discoveryMoment = {
+    title: '✦ DISCOVERY ✦',
+    detail: effect ? `${system.name} — ${effect.name}` : `${system.name} charted`,
+    ttl: 1.6,
+  };
+  state.audio.discovery();
+  state.burst = { x: system.x, y: system.y, ttl: 1.1 };
+  if (state.charted >= CHART_TARGET) state.outcome = 'won';
+}
+
+export function completeDeepSurvey(state, system) {
+  system.deepSurveyed = true;
+  // A living world pays double: the biosurvey crews want every
+  // reading a charted biosphere can give.
+  const dataGain = system.living ? 4 : 2;
+  state.data += dataGain;
+  state.credits += 12;
+  logDiscovery(
+    state,
+    `${system.name} deep survey`,
+    `Subsurface scan complete · +12 cr · +${dataGain} data${system.living ? ' (biosphere bonus)' : ''} · ${system.samplesLeft} sample sites marked`,
+  );
   state.audio.discovery();
   state.burst = { x: system.x, y: system.y, ttl: 0.9 };
-  if (state.charted >= CHART_TARGET) state.outcome = 'won';
 }
 
 export function tryDock(state) {

@@ -12,8 +12,26 @@ export function refreshContractBoard(state, station) {
   const rand = seededRandom(state.seed * 101 + station.id * 7 + state.day);
   const others = stationsOf(state.systems).filter((s) => s.id !== station.id);
   const uncharted = state.systems.filter((s) => !s.charted);
+  // Charting a living world opens biosurvey work: the boards pay
+  // well for a deep survey (or a rover landing) on a biosphere.
+  const living = state.biosurveyUnlocked
+    ? state.systems.filter((s) => s.charted && s.living && !s.deepSurveyed)
+    : [];
   const offers = [];
   for (let i = 0; i < 3; i++) {
+    if (living.length > 0 && i === 0) {
+      const target = living[Math.floor(rand() * living.length)];
+      offers.push({
+        kind: 'biosurvey',
+        fromId: station.id,
+        targetId: target.id,
+        reward: 90 + Math.floor(rand() * 60),
+        dataReward: 6,
+        daysLeft: 4,
+        title: `Biosurvey the living world ${target.name} — deep survey or land the rover`,
+      });
+      continue;
+    }
     const kind = CONTRACT_KINDS[Math.floor(rand() * CONTRACT_KINDS.length)];
     if (kind === 'deliver' && others.length > 0) {
       const target = others[Math.floor(rand() * others.length)];
@@ -125,6 +143,9 @@ export function stepContracts(state, dt) {
   } else if (contract.kind === 'survey') {
     const target = state.systems.find((s) => s.id === contract.targetId);
     if (target && target.charted) completeContract(state);
+  } else if (contract.kind === 'biosurvey') {
+    const target = state.systems.find((s) => s.id === contract.targetId);
+    if (target && (target.deepSurveyed || target.landed)) completeContract(state);
   } else if (contract.kind === 'rescue') {
     if (Math.hypot(ship.x - contract.x, ship.y - contract.y) < 120 && state.scanHeld) {
       contract.rescueProgress = (contract.rescueProgress || 0) + dt;

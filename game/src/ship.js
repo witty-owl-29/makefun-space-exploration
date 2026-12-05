@@ -14,6 +14,11 @@ const THRUST_POWER = 150;
 const TURN_RATE = 2.6;
 const DRAG = 0.12;
 const BURN_PER_SECOND = 4.6;
+const SLINGSHOT_RADIUS = 330;
+const SLINGSHOT_CORE = 70;
+const SLINGSHOT_PULL = 26;
+const SLINGSHOT_BOOST = 34;
+const SLINGSHOT_SPEED_CAP = 330;
 
 export function createShip(homeX, homeY) {
   return {
@@ -39,6 +44,10 @@ export function createShip(homeX, homeY) {
     upgrades: { engine: 0, scanner: 0, tank: 0, cargo: 0, shield: 0, weapon: 0 },
     thrusting: false,
     braking: false,
+    thrustGlow: 0,
+    slingshot: null,
+    slingshotBoost: 0,
+    trail: [],
     landedAt: null,
     dockedAt: null,
     furthestFromHome: 0,
@@ -127,6 +136,10 @@ export function stepShip(ship, input, dt) {
     ship.vy *= damp;
     ship.fuel = Math.max(0, ship.fuel - burn * 0.7);
   }
+  // The engine glow follows the burn: it swells while thrusting
+  // and dies down on the drift, so speed reads at a glance.
+  const glowTarget = ship.thrusting ? 1 : ship.braking ? 0.45 : 0;
+  ship.thrustGlow += (glowTarget - ship.thrustGlow) * Math.min(1, dt * 7);
   const drift = Math.max(0, 1 - DRAG * dt);
   ship.vx *= drift;
   ship.vy *= drift;
@@ -138,6 +151,36 @@ export function stepShip(ship, input, dt) {
 
 export function shipSpeed(ship) {
   return Math.hypot(ship.vx, ship.vy);
+}
+
+export function applyGravitySlingshot(ship, systems, dt) {
+  ship.slingshot = null;
+  if (ship.landedAt || ship.dockedAt) return;
+  const speed = shipSpeed(ship);
+  if (speed < 25) return;
+  for (const system of systems) {
+    const dx = system.x - ship.x;
+    const dy = system.y - ship.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist > SLINGSHOT_RADIUS || dist < SLINGSHOT_CORE) continue;
+    const strength = 1 - (dist - SLINGSHOT_CORE) / (SLINGSHOT_RADIUS - SLINGSHOT_CORE);
+    const pullX = (dx / dist) * SLINGSHOT_PULL * strength;
+    const pullY = (dy / dist) * SLINGSHOT_PULL * strength;
+    const tangentX = -dy / dist;
+    const tangentY = dx / dist;
+    const along = ship.vx * tangentX + ship.vy * tangentY;
+    const boost = SLINGSHOT_BOOST * strength * Math.sign(along || 1);
+    ship.vx += (pullX + tangentX * boost) * dt;
+    ship.vy += (pullY + tangentY * boost) * dt;
+    const newSpeed = shipSpeed(ship);
+    if (newSpeed > SLINGSHOT_SPEED_CAP) {
+      ship.vx *= SLINGSHOT_SPEED_CAP / newSpeed;
+      ship.vy *= SLINGSHOT_SPEED_CAP / newSpeed;
+    }
+    ship.slingshot = system;
+    ship.slingshotBoost = Math.round(10 + strength * 26);
+    return;
+  }
 }
 
 export function refuelShip(ship, amount) {

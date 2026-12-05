@@ -89,6 +89,22 @@ export function stepRover(state, rover, input, dt) {
   }
 }
 
+export function roverSurveyTarget(rover) {
+  let best = null;
+  let bestDistance = Infinity;
+  for (const crystal of rover.crystals) {
+    if (crystal.taken) continue;
+    const d = Math.abs(rover.x - crystal.x);
+    if (d < bestDistance) {
+      best = crystal;
+      bestDistance = d;
+    }
+  }
+  if (!best) return null;
+  const progress = Math.max(0.08, Math.min(0.97, 1 - bestDistance / 420));
+  return { crystal: best, distance: bestDistance, progress };
+}
+
 export function roverAtLander(rover) {
   return Math.abs(rover.x - 640) < 70;
 }
