@@ -69,6 +69,25 @@ export function createAudio() {
     land() { tone(110, 0.5, 'sine', 0.3, 55); },
     liftoff() { tone(220, 0.7, 'sawtooth', 0.08, 440); },
     alarm() { tone(740, 0.18, 'square', 0.1, 740); },
+    shoot() { tone(920, 0.14, 'sawtooth', 0.1, 320); },
+    enemyShoot() { tone(340, 0.16, 'sawtooth', 0.07, 180); },
+    hit() { tone(180, 0.12, 'square', 0.14, 90); },
+    crash() { tone(90, 0.4, 'sawtooth', 0.26, 40); },
+    explosion() {
+      tone(140, 0.5, 'sawtooth', 0.22, 36);
+      setTimeout(() => tone(70, 0.6, 'sine', 0.24, 30), 60);
+    },
+    trade() {
+      tone(880, 0.12, 'triangle', 0.14);
+      setTimeout(() => tone(1174, 0.18, 'triangle', 0.12), 70);
+    },
+    upgrade() {
+      [440, 554, 659, 880].forEach((f, i) => setTimeout(() => tone(f, 0.3, 'triangle', 0.16), i * 80));
+    },
+    contract() {
+      tone(587, 0.25, 'triangle', 0.16);
+      setTimeout(() => tone(880, 0.35, 'triangle', 0.16), 110);
+    },
     win() {
       [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => tone(f, 0.7, 'triangle', 0.2), i * 130));
     },

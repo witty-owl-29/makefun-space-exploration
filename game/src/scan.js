@@ -1,35 +1,70 @@
 // Scanning and discovery: hold position near a system, let the array
-// answer, and the find lands in the log — credits, survey data, and
-// sometimes an upgrade that redraws the route home.
+// answer, and the find lands in the log — credits, survey data, cargo
+// worth hauling, and sometimes an upgrade that redraws the route
+// home. The same key mines belt ore, salvages wrecks, and docks at
+// stations, where the market, the contract board, and the upgrade
+// shop wait. A solar storm halves the array's reach.
 
 import { nearestSystem } from './world.js';
-import { applyUpgrade, refuelShip } from './ship.js';
+import { addCargo, applyUpgrade } from './ship.js';
+import { mineNearestRock } from './combat.js';
+import { trySalvageWreck } from './events.js';
+import { createRoverRun, roverAtLander } from './rover.js';
 
 export const BASE_SCAN_RANGE = 300;
 export const SCAN_SECONDS = 1.15;
 export const CHART_TARGET = 10;
-const STATION_FUEL_PRICE = 1.1;
 const ICE_FUEL = 34;
+const MINE_SECONDS = 1.4;
 
 export function createScanner() {
-  return { range: BASE_SCAN_RANGE, target: null, progress: 0, pulse: 0 };
+  return { range: BASE_SCAN_RANGE, target: null, progress: 0, pulse: 0, mining: null, mineProgress: 0 };
 }
 
-export function widenScanner(scanner) {
-  scanner.range = Math.round(scanner.range * 1.45);
+export function widenScanner(scanner, factor = 1.45) {
+  scanner.range = Math.round(scanner.range * factor);
+}
+
+export function effectiveScanRange(state) {
+  return state.events && state.events.stormLeft > 0
+    ? Math.round(state.scanner.range * 0.5)
+    : state.scanner.range;
 }
 
 export function stepScan(state, dt) {
   const { ship, systems, scanner } = state;
   scanner.pulse = (scanner.pulse + dt * 0.9) % 1;
-  const near = nearestSystem(systems, ship.x, ship.y, scanner.range);
+  const range = effectiveScanRange(state);
+  const near = nearestSystem(systems, ship.x, ship.y, range);
   state.nearby = near;
   if (state.holdScan && near && !near.system.charted) {
     scanner.target = near.system;
     scanner.progress = 0.62;
     return;
   }
-  if (!near || near.system.charted || ship.landedAt) {
+  if (ship.landedAt || ship.dockedAt) {
+    scanner.target = null;
+    scanner.progress = 0;
+    return;
+  }
+  if (state.scanHeld) {
+    const rock = mineNearestRock(state);
+    if (rock && (!near || near.system.charted)) {
+      scanner.mining = rock;
+      scanner.mineProgress += dt / MINE_SECONDS;
+      if (scanner.mineProgress >= 1) {
+        scanner.mineProgress = 0;
+        rock.oreLeft -= 1;
+        const added = addCargo(ship, 'ore', 1);
+        logDiscovery(state, 'Belt ore mined', added ? '+1 belt ore in the hold' : 'Hold full — ore left drifting');
+        state.audio.harvest();
+      }
+      return;
+    }
+  }
+  scanner.mining = null;
+  scanner.mineProgress = Math.max(0, scanner.mineProgress - dt);
+  if (!near || near.system.charted) {
     scanner.target = null;
     scanner.progress = 0;
     return;
@@ -48,7 +83,7 @@ export function stepScan(state, dt) {
   }
 }
 
-function logDiscovery(state, title, detail) {
+export function logDiscovery(state, title, detail) {
   state.log.unshift({ title, detail, day: state.day });
   state.log = state.log.slice(0, 7);
   state.banner = { title, detail, ttl: 2.6 };
@@ -60,6 +95,12 @@ export function completeDiscovery(state, system) {
   state.credits += system.reward;
   state.data += system.dataValue;
   let detail = `${system.discovery} · +${system.reward} cr · +${system.dataValue} data`;
+  if (system.kind === 'anomaly' && addCargo(state.ship, 'data', 1) > 0) {
+    detail += ' · +1 survey data pack';
+  }
+  if (system.kind === 'ruin' && addCargo(state.ship, 'artifact', 1) > 0) {
+    detail += ' · +1 relic artifact';
+  }
   if (system.upgrade) {
     detail += ' · ' + applyUpgrade(state.ship, system.upgrade);
     if (system.upgrade === 'scanner') widenScanner(state.scanner);
@@ -70,21 +111,27 @@ export function completeDiscovery(state, system) {
   if (state.charted >= CHART_TARGET) state.outcome = 'won';
 }
 
-export function tryStationRefuel(state) {
+export function tryDock(state) {
   const near = state.nearby;
-  if (!near || near.system.kind !== 'station' || near.distance > 190) return false;
-  const wanted = state.ship.fuelCapacity - state.ship.fuel;
-  const affordable = Math.floor(state.credits / STATION_FUEL_PRICE);
-  const bought = Math.min(wanted, affordable);
-  if (bought <= 0.5) {
-    logDiscovery(state, 'Docking refused', 'Not enough credits for fuel');
-    return false;
-  }
-  state.credits -= Math.round(bought * STATION_FUEL_PRICE);
-  refuelShip(state.ship, bought);
-  logDiscovery(state, `${near.system.name} docked`, `Took on ${Math.round(bought)} fuel`);
+  if (!near || near.system.kind !== 'station' || near.distance > 200) return false;
+  state.ship.dockedAt = near.system;
+  state.ship.vx = 0;
+  state.ship.vy = 0;
+  state.dockMessage = `Docked at ${near.system.name}. Trade, repair, upgrade, take contracts.`;
   state.audio.dock();
   return true;
+}
+
+export function undock(state) {
+  if (!state.ship.dockedAt) return;
+  const station = state.ship.dockedAt;
+  state.ship.dockedAt = null;
+  state.ship.x = station.x + 150;
+  state.ship.y = station.y - 110;
+  state.ship.vx = 30;
+  state.ship.vy = -20;
+  logDiscovery(state, 'Undocked', `Leaving ${station.name} — the chart grows`);
+  state.audio.liftoff();
 }
 
 export function tryCometHarvest(state) {
@@ -92,44 +139,48 @@ export function tryCometHarvest(state) {
   if (!near || near.system.kind !== 'comet' || near.distance > 170) return false;
   if (near.system.iceLeft <= 0) return false;
   near.system.iceLeft -= 1;
-  refuelShip(state.ship, ICE_FUEL);
-  logDiscovery(state, `${near.system.name} harvested`, `Comet ice refined · +${ICE_FUEL} fuel`);
+  state.ship.fuel = Math.min(state.ship.fuelCapacity, state.ship.fuel + ICE_FUEL);
+  const iced = addCargo(state.ship, 'ice', 1);
+  logDiscovery(state, `${near.system.name} harvested`, `Comet ice refined · +${ICE_FUEL} fuel${iced ? ' · +1 comet ice' : ''}`);
   state.audio.harvest();
   return true;
 }
 
 export function tryLanding(state) {
   const near = state.nearby;
-  if (!near || near.system.kind !== 'planet' || near.distance > 200) return false;
+  if (!near || near.system.kind !== 'planet' || near.distance > 210) return false;
   state.ship.landedAt = near.system;
   state.ship.vx = 0;
   state.ship.vy = 0;
   near.system.landed = true;
-  logDiscovery(state, `Landed on ${near.system.name}`, 'Surface survey open — harvest samples, then lift off');
+  state.rover = createRoverRun(near.system);
+  logDiscovery(state, `Landed on ${near.system.name}`, 'Rover deployed — gather the sample crystals');
   state.audio.land();
-  return true;
-}
-
-export function harvestSample(state) {
-  const system = state.ship.landedAt;
-  if (!system || system.samplesLeft <= 0) return false;
-  system.samplesLeft -= 1;
-  const value = 14 + system.dataValue * 2;
-  state.credits += value;
-  state.data += 1;
-  logDiscovery(state, `${system.name} sample sealed`, `+${value} cr · +1 data · ${system.samplesLeft} sites left`);
-  state.audio.harvest();
   return true;
 }
 
 export function liftOff(state) {
   const system = state.ship.landedAt;
-  if (!system) return;
+  if (!system) return false;
+  if (state.rover && !roverAtLander(state.rover)) {
+    state.banner = { title: 'Rover away from lander', detail: 'Roll back to the lander to lift off', ttl: 2 };
+    return false;
+  }
   state.ship.landedAt = null;
+  state.rover = null;
   state.ship.x = system.x + 120;
   state.ship.y = system.y - 90;
   state.ship.vx = 40;
   state.ship.vy = -30;
   logDiscovery(state, 'Liftoff', `Leaving ${system.name} — the chart grows`);
   state.audio.liftoff();
+  return true;
+}
+
+export function interactPress(state) {
+  if (state.ship.landedAt || state.ship.dockedAt) return false;
+  if (tryDock(state)) return true;
+  if (trySalvageWreck(state)) return true;
+  if (tryCometHarvest(state)) return true;
+  return false;
 }

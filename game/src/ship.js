@@ -1,9 +1,15 @@
 // The charting ship: thrust, drift, and a fuel tank that turns every
 // route into arithmetic. Velocity persists; braking costs fuel too.
+// The hull takes the hits the shield cannot, the cargo hold decides
+// what a trade run can carry, and every system can be upgraded at a
+// station dock for credits earned out in the dark.
 
 import { WORLD_HEIGHT, WORLD_WIDTH } from './world.js';
 
 export const BASE_FUEL_CAPACITY = 100;
+export const BASE_HULL = 100;
+export const BASE_SHIELD = 40;
+export const BASE_CARGO = 6;
 const THRUST_POWER = 150;
 const TURN_RATE = 2.6;
 const DRAG = 0.12;
@@ -19,11 +25,40 @@ export function createShip(homeX, homeY) {
     fuel: BASE_FUEL_CAPACITY,
     fuelCapacity: BASE_FUEL_CAPACITY,
     burnFactor: 1,
+    thrustFactor: 1,
+    hull: BASE_HULL,
+    hullMax: BASE_HULL,
+    shield: BASE_SHIELD,
+    shieldMax: BASE_SHIELD,
+    shieldRegen: 2.2,
+    shieldFlash: 0,
+    cargo: { ice: 0, ore: 0, data: 0, artifact: 0 },
+    cargoMax: BASE_CARGO,
+    weaponDamage: 1,
+    fireCooldown: 0,
+    upgrades: { engine: 0, scanner: 0, tank: 0, cargo: 0, shield: 0, weapon: 0 },
     thrusting: false,
     braking: false,
     landedAt: null,
+    dockedAt: null,
     furthestFromHome: 0,
+    hurtCooldown: 0,
   };
+}
+
+export function cargoUsed(ship) {
+  return ship.cargo.ice + ship.cargo.ore + ship.cargo.data + ship.cargo.artifact;
+}
+
+export function cargoSpace(ship) {
+  return ship.cargoMax - cargoUsed(ship);
+}
+
+export function addCargo(ship, commodity, amount) {
+  const room = cargoSpace(ship);
+  const added = Math.min(room, amount);
+  ship.cargo[commodity] += added;
+  return added;
 }
 
 export function applyUpgrade(ship, upgrade) {
@@ -39,8 +74,32 @@ export function applyUpgrade(ship, upgrade) {
   return 'Long Scanner array fitted — scan range +45%';
 }
 
+export function damageShip(ship, amount) {
+  if (ship.hurtCooldown > 0) return 0;
+  ship.hurtCooldown = 0.35;
+  let remaining = amount;
+  if (ship.shield > 0) {
+    const absorbed = Math.min(ship.shield, remaining);
+    ship.shield -= absorbed;
+    remaining -= absorbed;
+    ship.shieldFlash = 0.5;
+  }
+  ship.hull = Math.max(0, ship.hull - remaining);
+  return remaining;
+}
+
+export function repairShip(ship, amount) {
+  ship.hull = Math.min(ship.hullMax, ship.hull + amount);
+}
+
 export function stepShip(ship, input, dt) {
-  if (ship.landedAt) {
+  ship.shieldFlash = Math.max(0, ship.shieldFlash - dt);
+  ship.hurtCooldown = Math.max(0, ship.hurtCooldown - dt);
+  ship.fireCooldown = Math.max(0, ship.fireCooldown - dt);
+  if (ship.shield < ship.shieldMax) {
+    ship.shield = Math.min(ship.shieldMax, ship.shield + ship.shieldRegen * dt);
+  }
+  if (ship.landedAt || ship.dockedAt) {
     ship.thrusting = false;
     ship.braking = false;
     return;
@@ -58,8 +117,8 @@ export function stepShip(ship, input, dt) {
   ship.thrusting = input.thrust && ship.fuel > 0;
   ship.braking = input.brake && ship.fuel > 0;
   if (ship.thrusting) {
-    ship.vx += Math.cos(ship.angle) * THRUST_POWER * dt;
-    ship.vy += Math.sin(ship.angle) * THRUST_POWER * dt;
+    ship.vx += Math.cos(ship.angle) * THRUST_POWER * ship.thrustFactor * dt;
+    ship.vy += Math.sin(ship.angle) * THRUST_POWER * ship.thrustFactor * dt;
     ship.fuel = Math.max(0, ship.fuel - burn);
   }
   if (ship.braking) {

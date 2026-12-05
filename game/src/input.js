@@ -1,6 +1,9 @@
-// Keyboard and mouse: WASD/arrows fly, mouse aims, E scans, L lands.
-// One-shot actions (scan, land, restart, mute) are queued as presses so
-// the game loop can consume them exactly once.
+// Keyboard and mouse: WASD/arrows fly, mouse aims, click or Space
+// fires the cannon, E scans (and mines, salvages, docks), L lands,
+// M opens the sector chart, U mutes, R restarts. At a station dock
+// the number and letter keys work the market, the shop, and the
+// contract board. One-shot actions queue as presses so the game loop
+// consumes each exactly once.
 
 export function createInput(canvas) {
   const held = new Set();
@@ -11,6 +14,7 @@ export function createInput(canvas) {
     turn: 0,
     aimAngle: null,
     mouseActive: false,
+    mouseDown: false,
     consumePress(code) {
       if (!pressed.has(code)) return false;
       pressed.delete(code);
@@ -23,7 +27,10 @@ export function createInput(canvas) {
 
   const tracked = [
     'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft',
-    'ArrowRight', 'KeyE', 'KeyL', 'KeyR', 'KeyM', 'Space', 'Enter',
+    'ArrowRight', 'KeyE', 'KeyL', 'KeyR', 'KeyM', 'KeyU', 'KeyF', 'KeyH',
+    'KeyQ', 'KeyT', 'KeyY', 'KeyC', 'Space', 'Enter', 'Escape',
+    'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7',
+    'Digit8', 'Digit9', 'Digit0',
   ];
   window.addEventListener('keydown', (event) => {
     if (!tracked.includes(event.code)) return;
@@ -42,8 +49,15 @@ export function createInput(canvas) {
   canvas.addEventListener('mouseleave', () => {
     input.mouseActive = false;
     input.aimAngle = null;
+    input.mouseDown = false;
   });
-  canvas.addEventListener('mousedown', () => pressed.add('MouseScan'));
+  canvas.addEventListener('mousedown', () => {
+    pressed.add('MouseFire');
+    input.mouseDown = true;
+  });
+  window.addEventListener('mouseup', () => {
+    input.mouseDown = false;
+  });
 
   input.refresh = function refreshInput() {
     input.thrust = held.has('KeyW') || held.has('ArrowUp');
