@@ -316,7 +316,7 @@ function drawDiscoveryCard(ctx, state) {
   const x = 16;
   const y = 198;
   const w = 452;
-  const h = card.effect ? 322 : 262;
+  const h = card.effect ? 338 : 262;
   panel(ctx, x, y, w, h);
   ctx.textAlign = 'left';
   ctx.font = '700 19px Georgia, serif';
@@ -368,7 +368,7 @@ function drawDiscoveryCard(ctx, state) {
     ctx.strokeStyle = 'rgba(159,216,168,0.6)';
     ctx.lineWidth = 1.2;
     ctx.beginPath();
-    ctx.roundRect(x + 14, ey - 22, w - 28, 52, 8);
+    ctx.roundRect(x + 14, ey - 22, w - 28, 68, 8);
     ctx.fill();
     ctx.stroke();
     ctx.font = '700 15px Georgia, serif';
@@ -388,7 +388,7 @@ function drawDiscoveryCard(ctx, state) {
         line = line ? line + ' ' + word : word;
       }
     }
-    if (line && ly < ey + 30) ctx.fillText(line, x + 26, ly);
+    if (line && ly < ey + 52) ctx.fillText(line, x + 26, ly);
   }
   let chipX = x + 18;
   const chipY = y + h - 44;
@@ -799,8 +799,8 @@ function drawSectorMap(ctx, state) {
   ctx.fillStyle = PARCHMENT;
   ctx.fillText('YOU', shipX, shipY - 16);
   if (plan) {
-    const px = x + w - 330;
-    const py = y + h - 196;
+    const px = x + w - 318;
+    const py = y + h - 180;
     panel(ctx, px, py, 304, 156);
     ctx.textAlign = 'left';
     ctx.font = '700 15px Georgia, serif';

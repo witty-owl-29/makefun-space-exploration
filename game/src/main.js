@@ -193,7 +193,7 @@ function step(dt) {
   if (!running) return;
   input.refresh();
   handleActions();
-  if (state.mapOpen || state.codexOpen) return;
+  if (state.mapOpen || (state.codexOpen && shotMode !== 'cover')) return;
   if (state.ship.landedAt && state.rover) {
     stepRover(state, state.rover, input, dt);
   } else {
@@ -315,7 +315,8 @@ function stageShot(mode) {
     completeDiscovery(state, system);
   });
   state.outcome = null;
-  state.day = 4;
+  state.day = mode === 'rover' ? 3 : 4;
+  state.combat.spawnTimer = 9999;
   if (station) {
     refreshContractBoard(state, station);
     acceptContract(state, station, 0);
@@ -327,10 +328,10 @@ function stageShot(mode) {
   state.ship.hull = 86;
   state.timeLeft = 402;
   if (mode === 'cover') {
-    state.ship.x = hero.x - 80;
-    state.ship.y = hero.y + 15;
+    state.ship.x = hero.x - 140;
+    state.ship.y = hero.y + 35;
     const planetWorldX = state.ship.x + 140;
-    const planetWorldY = state.ship.y + 45;
+    const planetWorldY = state.ship.y + 40;
     const orbitDx = planetWorldX - hero.x;
     const orbitDy = (planetWorldY - hero.y) / 0.62;
     hero.planets[0].orbitRadius = Math.hypot(orbitDx, orbitDy);
@@ -374,7 +375,7 @@ function stageShot(mode) {
         rock.y = state.belts[0].y + 750;
       }
     });
-    state.wrecks[0].x = state.ship.x + 185;
+    state.wrecks[0].x = state.ship.x + 262;
     state.wrecks[0].y = state.ship.y + 285;
   }
   if (mode === 'combat') {
@@ -435,7 +436,7 @@ function stageShot(mode) {
       state.rover.vx = 130;
       state.rover.facing = 1;
       state.rover.wheelSpin = 3;
-      const crystalXs = [650, 750, 830];
+      const crystalXs = [640, 735, 810];
       state.rover.crystals.forEach((crystal, i) => {
         crystal.x = crystalXs[i] || crystal.x;
       });
@@ -465,8 +466,8 @@ function stageShot(mode) {
     for (const system of extra) completeDiscovery(state, system);
     state.outcome = null;
     state.mapOpen = true;
-    state.ship.x = 720;
-    state.ship.y = 1920;
+    state.ship.x = 2400;
+    state.ship.y = 2850;
     // Fuel deliberately thin: the range ring falls short of the
     // far signals and the route plan warns of stranded risk —
     // the chart arguing for a refuel stop, in one frame.

@@ -827,8 +827,8 @@ export function createRenderer(canvas, seed) {
     if (ship.slingshot) {
       drawLabelPill(
         `GRAV SLINGSHOT +${ship.slingshotBoost}% ΔV`,
-        Math.max(150, Math.min(VIEW_W - 150, ship.x - cam.x)),
-        Math.min(VIEW_H - 70, ship.y - cam.y + 74),
+        Math.max(160, Math.min(VIEW_W - 160, ship.x - cam.x)),
+        Math.min(VIEW_H - 64, ship.y - cam.y + 124),
         '#9fe8ff', '700 15px Georgia, serif',
       );
     }
@@ -1339,15 +1339,15 @@ export function createRenderer(canvas, seed) {
       state.camera = cam;
       drawBackdrop(cam);
       stepAmbientComets(dt);
-      for (const system of state.systems) {
-        const inScanRange = Math.hypot(system.x - state.ship.x, system.y - state.ship.y) < state.scanner.range;
-        drawSystem(system, cam, inScanRange || system.charted || system.revealed);
-      }
       for (const belt of state.belts) {
         for (const rock of belt.rocks) {
           const mining = state.scanner.mining === rock ? state.scanner.mineProgress : 0;
           drawRock(rock, cam, mining);
         }
+      }
+      for (const system of state.systems) {
+        const inScanRange = Math.hypot(system.x - state.ship.x, system.y - state.ship.y) < state.scanner.range;
+        drawSystem(system, cam, inScanRange || system.charted || system.revealed);
       }
       drawWrecks(state, cam);
       drawDistress(state, cam);
