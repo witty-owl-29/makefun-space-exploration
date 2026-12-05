@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Starfall Cartographer — chart the unmapped dark</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="stage">
+  <canvas id="game-canvas" width="1280" height="720"></canvas>
+  <div id="title-screen" class="overlay">
+    <h1>STARFALL CARTOGRAPHER</h1>
+    <p class="tagline">Chart ten systems before the mission clock dies. Fuel is a decision, not a meter.</p>
+    <ul class="controls">
+      <li><b>W / ↑</b> thrust &nbsp; <b>A D / ← →</b> turn &nbsp; <b>S / ↓</b> brake</li>
+      <li><b>Mouse</b> aims the ship &nbsp; <b>E</b> scan a system &nbsp; <b>L</b> land</li>
+      <li><b>M</b> mute &nbsp; <b>R</b> new expedition</li>
+    </ul>
+    <button id="start-button" type="button">Begin expedition</button>
+    <p id="best-score-line" class="best"></p>
+  </div>
+  <div id="end-screen" class="overlay hidden">
+    <h1 id="end-title">Expedition complete</h1>
+    <p id="end-summary" class="tagline"></p>
+    <button id="restart-button" type="button">Chart a new sector</button>
+  </div>
+</main>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>

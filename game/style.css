@@ -1,0 +1,54 @@
+/* Starfall Cartographer page chrome: deep-space backdrop, brass-on-ink panels. */
+html, body {
+  margin: 0;
+  height: 100%;
+  background: #05070f;
+  color: #e8e4d8;
+  font-family: Georgia, 'Times New Roman', serif;
+}
+#stage {
+  position: relative;
+  width: min(100vw, 177.78vh);
+  margin: 0 auto;
+}
+#game-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #070b18;
+}
+.overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  text-align: center;
+  background: radial-gradient(ellipse at center, rgba(7, 11, 24, 0.55), rgba(5, 7, 15, 0.92));
+}
+.overlay.hidden { display: none; }
+.overlay h1 {
+  margin: 0;
+  font-size: clamp(28px, 5vw, 54px);
+  letter-spacing: 0.18em;
+  color: #f3d98b;
+  text-shadow: 0 0 24px rgba(243, 217, 139, 0.35);
+}
+.tagline { margin: 0; max-width: 560px; font-size: 17px; color: #cfd6e4; }
+.controls { list-style: none; margin: 0; padding: 0; font-size: 15px; line-height: 1.7; color: #aeb8cc; }
+.controls b { color: #f3d98b; }
+.overlay button {
+  font: inherit;
+  font-size: 19px;
+  letter-spacing: 0.08em;
+  padding: 12px 30px;
+  color: #14100a;
+  background: linear-gradient(#f3d98b, #d9a94e);
+  border: 1px solid #8a6a2a;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.overlay button:hover { filter: brightness(1.08); }
+.best { margin: 0; font-size: 14px; color: #8fa0bd; }
