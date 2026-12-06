@@ -195,6 +195,9 @@ export function codexGains(state) {
     gains.push(`Drive efficiency ×${state.efficiencies} (burn ${Math.round(state.ship.burnFactor * 100)}%)`);
   }
   if (state.biosurveyUnlocked) gains.push('Biosurvey contracts unlocked');
+  if (state.relaysLinked) {
+    gains.push(`Relay web ${state.relaysLinked}/12 (scanner +${state.relaysLinked * 6}%)`);
+  }
   return gains;
 }
 

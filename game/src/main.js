@@ -1,11 +1,18 @@
 // Starfall Cartographer: the expedition loop. Fly, scan, discover,
-// trade, fight, haul, and decide the next route — ten systems
-// charted before the clock dies, in a sector that never sits still.
+// trade, fight, haul, rescue, and decide the next route — twenty-six
+// systems, eight anomalies, twelve relays, twenty-four pods, five
+// crew berths, twelve medals, four nebula regions, and a warded
+// guardian, in a sector that never sits still.
 
 import {
-  HOME_X, HOME_Y, buildAsteroidBelts, buildHaulers, buildSector,
-  buildWrecks, stepBelts, stepHaulers,
+  HOME_X, HOME_Y, buildAsteroidBelts, buildHaulers, buildPods,
+  buildRegions, buildRelays, buildSector, buildWrecks, stepBelts,
+  stepHaulers,
 } from './world.js';
+import {
+  CREW_ROLES, MEDALS, linkRelay, medalsEarned, rescuePod, stepExpedition,
+} from './expedition.js';
+import { codexFactsFor, effectForDiscovery, planetClassFor } from './codex.js';
 import { applyGravitySlingshot, createShip, stepShip } from './ship.js';
 import { planRoute } from './route.js';
 import { createInput } from './input.js';
@@ -43,6 +50,15 @@ function freshExpedition() {
     belts: buildAsteroidBelts(seed),
     haulers: buildHaulers(systems, seed),
     wrecks: buildWrecks(seed),
+    regions: buildRegions(),
+    relays: buildRelays(seed),
+    pods: buildPods(seed),
+    crew: [],
+    medals: {},
+    relaysLinked: 0,
+    podsRescued: 0,
+    currentRegion: null,
+    deepTradeDone: false,
     ship: createShip(HOME_X, HOME_Y),
     scanner: { range: 300, target: null, progress: 0, pulse: 0, mining: null, mineProgress: 0, deepSurvey: false },
     combat: createCombat(),
@@ -71,7 +87,7 @@ function freshExpedition() {
     nearby: null,
     scanHeld: false,
     outcome: null,
-    objective: `Chart ${CHART_TARGET} systems and recover 3 relics. Trade, haul, fight — fuel is a decision.`,
+    objective: `Chart ${CHART_TARGET} systems and recover 4 relics. Link relays, rescue pods, crew the ship — fuel is a decision.`,
     camera: { x: 0, y: 0 },
     lowFuelWarned: false,
   };
@@ -89,7 +105,9 @@ let pingTimer = 0;
 
 function expeditionScore() {
   return state.charted * 100 + state.credits + state.data * 5 +
-    Math.round(state.ship.furthestFromHome / 25) + state.ship.hull;
+    Math.round(state.ship.furthestFromHome / 25) + state.ship.hull +
+    (state.relics || 0) * 150 + (state.relaysLinked || 0) * 40 +
+    (state.podsRescued || 0) * 30 + medalsEarned(state) * 50;
 }
 
 function endExpedition(outcome) {
@@ -210,6 +228,7 @@ function step(dt) {
     state.ship.thrusting = true;
     state.ship.fuel = 132;
   }
+  stepExpedition(state, dt);
   stepScan(state, dt);
   stepCombat(state, state.combat, dt);
   stepContracts(state, dt);
@@ -269,9 +288,10 @@ document.getElementById('best-score-line').textContent =
 
 // Screenshot staging: deterministic, honest states of the real game so
 // the maker's screenshots show expeditions actually flown — a giant
-// ringed world under deep survey on the cover, a belt fight with the
-// shield drinking hits, the rover working a crystal field, and the
-// full chart with its planned road home.
+// ringed world under deep survey on the cover with the codex open on
+// crew and medals, the Warden fight at the warded anomaly, the rover
+// working a crystal field, and the full chart with its nebula
+// regions, relay web, and planned road home.
 function pickHeroPlanet(state) {
   const planets = state.systems.filter((s) => s.kind === 'planet');
   let best = planets[0];
@@ -307,7 +327,21 @@ function stageShot(mode) {
   const anomaly = byKind('anomaly')[0];
   const hero = pickHeroPlanet(state);
   hero.planets[0].ringed = true;
-  hero.planets[0].radius = 96;
+  hero.planets[0].radius = 108;
+  // The expedition behind the screenshots has flown: six relays
+  // linked into the web, seven pods rescued, berths crewed — the
+  // medals board and the counters tell that story at a glance.
+  // Staged before the discoveries so the cover keeps its card.
+  const stagedRelays = [...state.relays]
+    .sort((a, b) => Math.hypot(a.x - hero.x, a.y - hero.y) - Math.hypot(b.x - hero.x, b.y - hero.y))
+    .slice(0, 6);
+  for (const relay of stagedRelays) linkRelay(state, relay);
+  const stagedPods = [...state.pods]
+    .sort((a, b) => Math.hypot(a.x - hero.x, a.y - hero.y) - Math.hypot(b.x - hero.x, b.y - hero.y))
+    .slice(0, 7);
+  for (const pod of stagedPods) rescuePod(state, pod);
+  state.deepTradeDone = true;
+  stepExpedition(state, 0.016);
   const chartDays = mode === 'rover' ? [1, 2, 2, 3, 3] : [2, 2, 3, 3, 4];
   const preChart = [station, comet, ruin, anomaly, hero].filter(Boolean);
   preChart.forEach((system, i) => {
@@ -377,51 +411,77 @@ function stageShot(mode) {
     });
     state.wrecks[0].x = state.ship.x + 262;
     state.wrecks[0].y = state.ship.y + 285;
+    // A linked relay and a drifting pod share the cover frame:
+    // the network and the rescue work are part of the loop.
+    const coverRelay = state.relays.find((r) => r.linked);
+    if (coverRelay) {
+      coverRelay.x = state.ship.x - 360;
+      coverRelay.y = state.ship.y - 210;
+    }
+    const coverPod = state.pods.find((p) => !p.rescued);
+    if (coverPod) {
+      coverPod.x = state.ship.x + 330;
+      coverPod.y = state.ship.y - 250;
+    }
   }
   if (mode === 'combat') {
-    const belt = state.belts.reduce((best, candidate) => {
-      const nearSystems = (b) => state.systems.filter(
-        (s) => Math.hypot(s.x - b.x, s.y - b.y) < 780,
-      ).length;
-      return nearSystems(candidate) < nearSystems(best) ? candidate : best;
-    });
-    state.ship.x = belt.x - 180;
-    state.ship.y = belt.y + 90;
-    state.ship.angle = Math.atan2(-120, 150);
-    state.ship.vx = 80;
-    state.ship.vy = -35;
+    // The Warden fight: the ship stands off the warded anomaly
+    // while its guardian — rings spinning, enraged below half
+    // strength — answers with spreads. The ward shimmer, the
+    // guardian's hull arc, and the relic at stake all read in
+    // one frame.
+    const warded = state.systems.find((s) => s.warded) || anomaly;
+    state.ship.x = warded.x - 120;
+    state.ship.y = warded.y + 20;
+    state.ship.angle = Math.atan2(85, 140);
+    state.ship.vx = -70;
+    state.ship.vy = 5;
     state.ship.fuel = 88;
     state.ship.shield = 19;
     state.ship.shieldFlash = 0.55;
     state.ship.thrusting = true;
     state.ship.thrustGlow = 0.85;
-    state.shake = 0.32;
+    state.shake = 0.3;
     state.timeLeft = 310;
     state.day = 5;
+    state.combat.guardian = {
+      x: warded.x + 21,
+      y: warded.y + 103,
+      vx: 0,
+      vy: 0,
+      hp: 8,
+      maxHp: 18,
+      // Pre-rotated so the enraged orbit carries it to the
+      // ward's lower flank, clear of the panels, by shutter time.
+      orbitAngle: Math.PI / 2 - 0.2,
+      fireTimer: 9,
+      spin: 1.1,
+      enraged: true,
+    };
     state.combat.drones.push(
-      { x: state.ship.x + 150, y: state.ship.y - 120, vx: -30, vy: 25, hp: 3, maxHp: 4, fireTimer: 9, wobble: 0.5 },
-      { x: state.ship.x + 190, y: state.ship.y + 55, vx: -25, vy: -10, hp: 5, maxHp: 5, fireTimer: 9, wobble: 2 },
+      { x: state.ship.x + 150, y: state.ship.y + 240, vx: -25, vy: -10, hp: 5, maxHp: 5, fireTimer: 9, wobble: 2 },
     );
     state.combat.bullets.push(
-      { x: state.ship.x + 34, y: state.ship.y - 27, vx: 485, vy: -388, ttl: 1.06, friendly: true, damage: 1 },
-      { x: state.ship.x + 70, y: state.ship.y - 56, vx: 485, vy: -388, ttl: 0.9, friendly: true, damage: 1 },
-      { x: state.ship.x + 104, y: state.ship.y - 83, vx: 485, vy: -388, ttl: 0.8, friendly: true, damage: 1 },
-      { x: state.ship.x + 120, y: state.ship.y + 22, vx: 560, vy: 140, ttl: 0.8, friendly: true, damage: 1 },
-      { x: state.ship.x + 105, y: state.ship.y + 18, vx: -390, vy: -60, ttl: 0.8, friendly: false, damage: 6 },
+      { x: state.ship.x + 35, y: state.ship.y + 21, vx: 540, vy: 330, ttl: 1.0, friendly: true, damage: 1 },
+      { x: state.ship.x + 70, y: state.ship.y + 42, vx: 540, vy: 330, ttl: 0.9, friendly: true, damage: 1 },
+      { x: state.ship.x + 105, y: state.ship.y + 64, vx: 540, vy: 330, ttl: 0.8, friendly: true, damage: 1 },
+      { x: warded.x + 30, y: warded.y + 80, vx: -420, vy: -140, ttl: 0.8, friendly: false, damage: 7 },
+      { x: warded.x + 10, y: warded.y + 95, vx: -400, vy: -200, ttl: 0.8, friendly: false, damage: 7 },
     );
-    state.combat.explosions.push({ x: state.ship.x + 178, y: state.ship.y - 148, ttl: 0.62, big: true });
-    const stagedRocks = [[-430, -230], [-390, 230], [310, 270], [-530, 30], [230, -290]];
-    belt.rocks.forEach((rock, i) => {
-      if (i < stagedRocks.length) {
-        rock.x = state.ship.x + stagedRocks[i][0];
-        rock.y = state.ship.y + stagedRocks[i][1];
-        rock.r = 13 + (i % 3) * 4;
-      } else {
-        rock.x = belt.x + 950;
-        rock.y = belt.y + 750;
-      }
-    });
-    state.banner = { title: 'Pirate drones in the belt', detail: 'Shield drinking the hits — cannon answering', ttl: 99 };
+    state.combat.explosions.push({ x: warded.x + 40, y: warded.y + 60, ttl: 0.62, big: true });
+    // A pod and a linked relay share the frame: the fight is
+    // happening inside an expedition, not a vacuum.
+    const nearPod = state.pods.find((p) => !p.rescued);
+    if (nearPod) {
+      nearPod.x = state.ship.x - 210;
+      nearPod.y = state.ship.y + 230;
+    }
+    const nearRelay = state.relays.find((r) => r.linked);
+    if (nearRelay) {
+      nearRelay.x = state.ship.x - 330;
+      nearRelay.y = state.ship.y - 190;
+    }
+    state.banner = { title: '⚠ The Warden bars the relic', detail: 'Guardian enraged — break the ward to open the deep chart', ttl: 99 };
     state.discoveryMoment = null;
   }
   if (mode === 'rover') {
@@ -431,6 +491,10 @@ function stageShot(mode) {
     state.ship.y = hero.y;
     stepScan(state, 0.016);
     tryLanding(state);
+    // The landing would complete the biosurvey contract mid-shot
+    // and banner over the surface title; the rover frame keeps
+    // its contract already settled.
+    state.contract = null;
     if (state.rover) {
       state.rover.x = 470;
       state.rover.vx = 130;
@@ -462,7 +526,7 @@ function stageShot(mode) {
     state.discoveryMoment = null;
   }
   if (mode === 'map') {
-    const extra = state.systems.filter((s) => !s.charted && s.kind !== 'anomaly').slice(0, 3);
+    const extra = state.systems.filter((s) => !s.charted && !s.warded).slice(0, 6);
     for (const system of extra) completeDiscovery(state, system);
     state.outcome = null;
     state.mapOpen = true;
@@ -476,6 +540,31 @@ function stageShot(mode) {
     state.day = 6;
     state.banner = null;
     state.discoveryMoment = null;
+  }
+  // Settle the honours board before the shutter: medals the staged
+  // expedition has earned are recorded without banners, so no
+  // medal announcement overwrites the frame being photographed.
+  for (const medal of MEDALS) {
+    if (!state.medals[medal.id] && medal.test(state)) state.medals[medal.id] = state.day;
+  }
+  if (mode === 'cover') {
+    // The cover's banner is the hero world's discovery card, held
+    // open over the codex — the find landing, with its effect.
+    const effect = effectForDiscovery(hero);
+    state.banner = {
+      title: `${hero.name} charted`,
+      detail: `${hero.discovery} · +${hero.reward} cr`,
+      ttl: 99,
+      card: {
+        systemName: hero.name,
+        className: planetClassFor(hero),
+        facts: codexFactsFor(hero),
+        chips: [`+${hero.reward} cr`, effect ? effect.name : 'Charted'],
+        planet: hero.planets[0],
+        effect,
+      },
+    };
+    if (state.discoveryMoment) state.discoveryMoment.ttl = 99;
   }
   stepScan(state, 0.016);
   stepHaulers(state.haulers, 0.016);
@@ -529,5 +618,56 @@ window.__game = {
   teleport: (x, y) => {
     state.ship.x = x;
     state.ship.y = y;
+  },
+  expedition: () => ({
+    systems: state.systems.length,
+    anomalies: state.systems.filter((s) => s.kind === 'anomaly').length,
+    relays: state.relays.length,
+    relaysLinked: state.relaysLinked,
+    pods: state.pods.length,
+    podsRescued: state.podsRescued,
+    crew: state.crew.map((member) => member.role),
+    medals: medalsEarned(state),
+    regions: state.regions.map((region) => region.name),
+    currentRegion: state.currentRegion ? state.currentRegion.name : null,
+    warded: state.systems.filter((s) => s.warded).map((s) => ({ name: s.name, guardianDown: s.guardianDown })),
+  }),
+  linkNearestRelay: () => {
+    const relay = state.relays.find((r) => !r.linked);
+    if (!relay) return null;
+    state.ship.x = relay.x + 120;
+    state.ship.y = relay.y;
+    return linkRelay(state, relay) ? relay.name : null;
+  },
+  rescueNearestPod: () => {
+    const pod = state.pods.find((p) => !p.rescued);
+    if (!pod) return null;
+    state.ship.x = pod.x + 60;
+    state.ship.y = pod.y;
+    return rescuePod(state, pod) ? pod.ship : null;
+  },
+  wakeGuardian: () => {
+    const warded = state.systems.find((s) => s.warded && !s.guardianDown);
+    if (!warded) return null;
+    state.ship.x = warded.x - 300;
+    state.ship.y = warded.y;
+    stepCombat(state, state.combat, 0.016);
+    return state.combat.guardian ? state.combat.guardian.hp : null;
+  },
+  shootGuardian: () => {
+    const guardian = state.combat.guardian;
+    if (!guardian) return null;
+    // Lead the target like a player tracking it: aim where the
+    // guardian will be when the shot arrives.
+    const dist = Math.hypot(guardian.x - state.ship.x, guardian.y - state.ship.y);
+    const lead = dist / 620;
+    state.ship.angle = Math.atan2(
+      guardian.y + guardian.vy * lead - state.ship.y,
+      guardian.x + guardian.vx * lead - state.ship.x,
+    );
+    state.ship.fireCooldown = 0;
+    firePlayerShot(state, state.combat);
+    for (let i = 0; i < 40; i++) stepCombat(state, state.combat, 0.016);
+    return state.combat.guardian ? state.combat.guardian.hp : 'down';
   },
 };

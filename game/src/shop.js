@@ -6,6 +6,7 @@
 
 import { repairShip } from './ship.js';
 import { widenScanner } from './scan.js';
+import { crewRepairMul } from './expedition.js';
 
 export const UPGRADE_LINES = [
   { id: 'engine', key: 'Q', name: 'Engine', blurb: 'thrust +25%', base: 70 },
@@ -71,7 +72,7 @@ export function repairAtDock(state, station) {
   const ship = state.ship;
   const missing = ship.hullMax - ship.hull;
   if (missing <= 0.5) return { ok: false, reason: 'Hull is already sound' };
-  const price = station.market.repairPrice;
+  const price = station.market.repairPrice * crewRepairMul(state);
   const affordable = Math.floor(state.credits / price);
   const fixed = Math.min(missing, affordable);
   if (fixed <= 0.5) return { ok: false, reason: 'Not enough credits for repairs' };

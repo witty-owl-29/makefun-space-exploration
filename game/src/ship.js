@@ -122,7 +122,7 @@ export function stepShip(ship, input, dt) {
   } else {
     ship.angle += input.turn * TURN_RATE * dt;
   }
-  const burn = BURN_PER_SECOND * ship.burnFactor * dt;
+  const burn = BURN_PER_SECOND * ship.burnFactor * (ship.crewBurnMul || 1) * dt;
   ship.thrusting = input.thrust && ship.fuel > 0;
   ship.braking = input.brake && ship.fuel > 0;
   if (ship.thrusting) {

@@ -572,6 +572,237 @@ export function createRenderer(canvas, seed) {
     }
   }
 
+  // Nebula regions are places, not wallpaper: a tinted wash with a
+  // dashed boundary the ship visibly crosses, and a name that
+  // appears as the murk closes in.
+  function drawRegions(state, cam) {
+    for (const region of state.regions) {
+      const x = region.x - cam.x;
+      const y = region.y - cam.y;
+      if (x < -region.r || y < -region.r || x > VIEW_W + region.r || y > VIEW_H + region.r) continue;
+      const wash = ctx.createRadialGradient(x, y, region.r * 0.2, x, y, region.r);
+      wash.addColorStop(0, region.tint);
+      wash.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = wash;
+      ctx.beginPath();
+      ctx.arc(x, y, region.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = region.edge;
+      ctx.setLineDash([14, 10]);
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(x, y, region.r, time * 0.05, time * 0.05 + Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const shipInside = state.currentRegion === region;
+      const nearEdge = Math.hypot(state.ship.x - region.x, state.ship.y - region.y) < region.r + 500;
+      if (shipInside || nearEdge) {
+        const spot = labelSpot(x, y - region.r * 0.55, 24);
+        if (spot) {
+          drawLabelPill(
+            `${region.name} · nebula — scan dampened, data ×2`,
+            spot[0], spot[1], '#cfe8ff', '700 14px Georgia, serif',
+          );
+        }
+      }
+    }
+  }
+
+  // Relays: a diamond beacon that pulses awake as the link takes,
+  // and thin web-lines to its linked neighbours once the network
+  // grows — the chart visibly knitting itself together.
+  function drawRelays(state, cam) {
+    const linked = state.relays.filter((relay) => relay.linked);
+    ctx.strokeStyle = 'rgba(127,212,255,0.35)';
+    ctx.lineWidth = 1.4;
+    for (let i = 0; i < linked.length; i++) {
+      for (let j = i + 1; j < linked.length; j++) {
+        const a = linked[i];
+        const b = linked[j];
+        if (Math.hypot(a.x - b.x, a.y - b.y) > 1700) continue;
+        ctx.beginPath();
+        ctx.moveTo(a.x - cam.x, a.y - cam.y);
+        ctx.lineTo(b.x - cam.x, b.y - cam.y);
+        ctx.stroke();
+      }
+    }
+    for (const relay of state.relays) {
+      const x = relay.x - cam.x;
+      const y = relay.y - cam.y;
+      if (x < -80 || y < -80 || x > VIEW_W + 80 || y > VIEW_H + 80) continue;
+      const pulse = 0.5 + 0.5 * Math.sin(relay.pulse);
+      const glow = ctx.createRadialGradient(x, y, 2, x, y, relay.linked ? 52 : 34);
+      glow.addColorStop(0, relay.linked ? 'rgba(127,212,255,0.4)' : 'rgba(160,175,200,0.22)');
+      glow.addColorStop(1, 'rgba(127,212,255,0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(x, y, relay.linked ? 52 : 34, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = relay.linked ? '#7fd4ff' : '#5d6b82';
+      ctx.fillRect(-11, -11, 22, 22);
+      ctx.strokeStyle = relay.linked ? '#dff4ff' : '#93a5c2';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(-11, -11, 22, 22);
+      ctx.restore();
+      ctx.fillStyle = relay.linked ? '#eafcff' : '#aebdd4';
+      ctx.beginPath();
+      ctx.arc(x, y, 4.5 + pulse * 1.6, 0, Math.PI * 2);
+      ctx.fill();
+      if (!relay.linked && relay.linkProgress > 0) {
+        ctx.strokeStyle = '#7fd4ff';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(x, y, 26, -Math.PI / 2, -Math.PI / 2 + relay.linkProgress * Math.PI * 2);
+        ctx.stroke();
+      }
+      const d = Math.hypot(relay.x - state.ship.x, relay.y - state.ship.y);
+      if (relay.linked || d < 520) {
+        const spot = labelSpot(x, y, 26);
+        if (spot) {
+          drawLabelPill(
+            relay.linked ? `${relay.name} · linked` : `${relay.name} · hold E to link`,
+            spot[0], spot[1], relay.linked ? '#9fe8ff' : '#c9d6ee', '600 13px Georgia, serif',
+          );
+        }
+      }
+    }
+  }
+
+  // Escape pods: a tumbling capsule with a survivor beacon. The
+  // rescue ring fills as the tractor takes hold, so a rescue reads
+  // as work being done, not a pickup vanishing.
+  function drawPods(state, cam) {
+    for (const pod of state.pods) {
+      if (pod.rescued) continue;
+      const x = pod.x - cam.x;
+      const y = pod.y - cam.y;
+      if (x < -70 || y < -70 || x > VIEW_W + 70 || y > VIEW_H + 70) continue;
+      const d = Math.hypot(pod.x - state.ship.x, pod.y - state.ship.y);
+      if (d < 460) {
+        ctx.strokeStyle = 'rgba(255,180,90,0.4)';
+        ctx.setLineDash([6, 6]);
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(state.ship.x - cam.x, state.ship.y - cam.y);
+        ctx.lineTo(x, y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(pod.angle);
+      ctx.fillStyle = '#c9a86a';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 17, 10, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#8a6f3e';
+      ctx.fillRect(-17, -3, 34, 6);
+      ctx.fillStyle = '#dff4ff';
+      ctx.beginPath();
+      ctx.arc(6, -2, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      if (Math.sin(pod.blink) > 0.1) {
+        ctx.fillStyle = '#ffb45a';
+        ctx.beginPath();
+        ctx.arc(x, y - 16, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (pod.rescueProgress > 0) {
+        ctx.strokeStyle = '#ffb45a';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(x, y, 26, -Math.PI / 2, -Math.PI / 2 + pod.rescueProgress * Math.PI * 2);
+        ctx.stroke();
+      }
+      if (d < 620) {
+        const spot = labelSpot(x, y, 24);
+        if (spot) {
+          drawLabelPill(
+            `Escape pod · ${pod.ship} — close in to rescue`,
+            spot[0], spot[1], '#ffd98a', '600 13px Georgia, serif',
+          );
+        }
+      }
+    }
+  }
+
+  // The Warden: three counter-rotating rings around a burning
+  // core, big enough to read as a boss in one frame, with its
+  // strength arc and the ward shimmer it holds over the relic.
+  function drawGuardian(state, cam) {
+    const warded = state.systems.find((s) => s.warded && !s.guardianDown);
+    if (warded) {
+      const wx = warded.x - cam.x;
+      const wy = warded.y - cam.y;
+      if (wx > -220 && wy > -220 && wx < VIEW_W + 220 && wy < VIEW_H + 220) {
+        const shimmer = 0.5 + 0.5 * Math.sin(time * 2.4);
+        ctx.strokeStyle = `rgba(255,110,90,${0.45 + shimmer * 0.3})`;
+        ctx.setLineDash([10, 7]);
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(wx, wy, 86 + shimmer * 8, time * 0.6, time * 0.6 + Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        const spot = labelSpot(wx - 70, wy + 118, 12);
+        if (spot) {
+          drawLabelPill('WARDED RELIC — drive off the guardian', spot[0], spot[1], '#ff9a8a', '700 14px Georgia, serif');
+        }
+      }
+    }
+    const guardian = state.combat.guardian;
+    if (!guardian) return;
+    const x = guardian.x - cam.x;
+    const y = guardian.y - cam.y;
+    const glow = ctx.createRadialGradient(x, y, 4, x, y, 96);
+    glow.addColorStop(0, guardian.enraged ? 'rgba(255,90,60,0.42)' : 'rgba(255,140,90,0.3)');
+    glow.addColorStop(1, 'rgba(255,90,60,0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(x, y, 96, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.save();
+    ctx.translate(x, y);
+    for (let ring = 0; ring < 3; ring++) {
+      ctx.save();
+      ctx.rotate(guardian.spin * (ring % 2 === 0 ? 1 : -1) + ring * 0.7);
+      ctx.strokeStyle = ring === 0 ? '#ff8a7a' : ring === 1 ? '#d9c48a' : '#a8433a';
+      ctx.lineWidth = 5 - ring;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 46 - ring * 9, (46 - ring * 9) * 0.42, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+    const core = ctx.createRadialGradient(-6, -6, 2, 0, 0, 20);
+    core.addColorStop(0, '#fff2d8');
+    core.addColorStop(0.55, '#ff9a5e');
+    core.addColorStop(1, '#c73e2a');
+    ctx.fillStyle = core;
+    ctx.beginPath();
+    ctx.arc(0, 0, 19, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(x, y, 62, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = guardian.enraged ? '#ff5e4e' : '#ff8a7a';
+    ctx.beginPath();
+    ctx.arc(x, y, 62, -Math.PI / 2, -Math.PI / 2 + (guardian.hp / guardian.maxHp) * Math.PI * 2);
+    ctx.stroke();
+    const spot = labelSpot(x, y + 88, 10);
+    if (spot) {
+      drawLabelPill(
+        guardian.enraged ? 'THE WARDEN · ENRAGED' : 'THE WARDEN',
+        spot[0], spot[1], '#ffb0a0', '700 15px Georgia, serif',
+      );
+    }
+  }
+
   function drawWrecks(state, cam) {
     for (const wreck of state.wrecks) {
       const x = wreck.x - cam.x;
@@ -1338,6 +1569,7 @@ export function createRenderer(canvas, seed) {
       }
       state.camera = cam;
       drawBackdrop(cam);
+      drawRegions(state, cam);
       stepAmbientComets(dt);
       for (const belt of state.belts) {
         for (const rock of belt.rocks) {
@@ -1350,11 +1582,14 @@ export function createRenderer(canvas, seed) {
         drawSystem(system, cam, inScanRange || system.charted || system.revealed);
       }
       drawWrecks(state, cam);
+      drawRelays(state, cam);
+      drawPods(state, cam);
       drawDistress(state, cam);
       drawHaulers(state, cam);
       drawScanRing(state, cam);
       drawShipTrail(state.ship, cam);
       drawCombat(state, cam);
+      drawGuardian(state, cam);
       emitThrust(state.ship);
       drawParticles(cam, dt);
       drawShip(state.ship, cam);

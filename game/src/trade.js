@@ -6,6 +6,7 @@
 
 import { COMMODITIES } from './world.js';
 import { addCargo, cargoSpace } from './ship.js';
+import { crewSellMul } from './expedition.js';
 
 export function commodityById(id) {
   return COMMODITIES.find((c) => c.id === id);
@@ -44,9 +45,12 @@ export function sellCommodity(state, station, commodityId) {
   if (state.ship.cargo[commodityId] <= 0) {
     return { ok: false, reason: `No ${commodityById(commodityId).name} in the hold` };
   }
-  const price = stationPrice(station, commodityId);
+  // A quartermaster aboard haggles every sale a tenth higher,
+  // and a sale at a deep-dark dock is the trader's medal.
+  const price = Math.round(stationPrice(station, commodityId) * crewSellMul(state));
   state.ship.cargo[commodityId] -= 1;
   state.credits += price;
+  if (station.market && station.market.reach > 0.72) state.deepTradeDone = true;
   state.audio.trade();
   return { ok: true, price };
 }

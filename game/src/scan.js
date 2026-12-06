@@ -3,19 +3,23 @@
 // worth hauling, and sometimes an upgrade that redraws the route
 // home. The same key mines belt ore, salvages wrecks, and docks at
 // stations, where the market, the contract board, and the upgrade
-// shop wait. A solar storm halves the array's reach.
+// shop wait. A solar storm halves the array's reach; a nebula region
+// dampens it to three-fifths but doubles every reading; each linked
+// relay stretches it six percent further. The warded anomaly
+// refuses the scan outright until its guardian is driven off.
 
-import { nearestSystem } from './world.js';
+import { nearestSystem, regionAt } from './world.js';
 import { addCargo, applyUpgrade } from './ship.js';
 import { mineNearestRock } from './combat.js';
 import { trySalvageWreck } from './events.js';
 import { createRoverRun, roverAtLander } from './rover.js';
 import { applyDiscoveryEffect, codexFactsFor, planetClassFor } from './codex.js';
+import { NEBULA_DATA_FACTOR, NEBULA_SCAN_FACTOR, crewDataMul } from './expedition.js';
 
 export const BASE_SCAN_RANGE = 300;
 export const SCAN_SECONDS = 1.15;
 export const CHART_TARGET = 10;
-export const RELIC_TARGET = 3;
+export const RELIC_TARGET = 4;
 const DEEP_SURVEY_SECONDS = 1.6;
 const ICE_FUEL = 34;
 const MINE_SECONDS = 1.4;
@@ -28,10 +32,19 @@ export function widenScanner(scanner, factor = 1.45) {
   scanner.range = Math.round(scanner.range * factor);
 }
 
+export function relayScanFactor(state) {
+  return 1 + (state.relaysLinked || 0) * 0.06;
+}
+
 export function effectiveScanRange(state) {
-  return state.events && state.events.stormLeft > 0
-    ? Math.round(state.scanner.range * 0.5)
-    : state.scanner.range;
+  let range = state.scanner.range * relayScanFactor(state);
+  if (state.currentRegion) range *= NEBULA_SCAN_FACTOR;
+  if (state.events && state.events.stormLeft > 0) range *= 0.5;
+  return Math.round(range);
+}
+
+export function isWardedBlocked(system) {
+  return Boolean(system && system.warded && !system.guardianDown);
 }
 
 export function stepScan(state, dt) {
@@ -89,6 +102,15 @@ export function stepScan(state, dt) {
     scanner.progress = 0;
     return;
   }
+  if (isWardedBlocked(near.system)) {
+    // The ward eats the array's answer: the scan shows its target
+    // but never lands until the guardian is driven off.
+    scanner.target = near.system;
+    scanner.warded = true;
+    scanner.progress = Math.min(scanner.progress, 0.12);
+    return;
+  }
+  scanner.warded = false;
   if (state.scanHeld) {
     scanner.target = near.system;
     scanner.progress += dt / SCAN_SECONDS;
@@ -114,9 +136,16 @@ export function completeDiscovery(state, system) {
   system.chartedDay = state.day;
   state.charted += 1;
   state.credits += system.reward;
-  state.data += system.dataValue;
-  const chips = [`+${system.reward} cr`, `+${system.dataValue} data`];
-  let detail = `${system.discovery} · +${system.reward} cr · +${system.dataValue} data`;
+  // Nebula readings are worth double and a scientist aboard reads
+  // a quarter more from every signal — where you chart pays.
+  const inNebula = state.regions ? regionAt(state.regions, system.x, system.y) : null;
+  const dataGain = Math.round(
+    system.dataValue * (inNebula ? NEBULA_DATA_FACTOR : 1) * crewDataMul(state),
+  );
+  state.data += dataGain;
+  const chips = [`+${system.reward} cr`, `+${dataGain} data`];
+  if (inNebula) chips.push('nebula ×2');
+  let detail = `${system.discovery} · +${system.reward} cr · +${dataGain} data${inNebula ? ` (${inNebula.name} bonus)` : ''}`;
   const effect = applyDiscoveryEffect(state, system);
   if (effect) {
     detail += ` · ${effect.name}`;

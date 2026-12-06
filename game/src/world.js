@@ -1,7 +1,12 @@
-// The sector: a seeded star map of twenty-two systems worth reaching.
-// Each system is a place with a kind, a look, and a discovery payload;
-// distance from the home beacon scales the reward, so the map itself
-// argues for going further. Stations carry their own market prices and
+// The sector: a seeded star map of twenty-six systems worth
+// reaching — eight of them singing anomalies — set inside four
+// named nebula regions that bend the scanner and double the data.
+// Twelve relay beacons wait to be linked into a network, twenty-
+// four escape pods drift with survivors aboard, and the farthest
+// anomaly is warded by a guardian that bars its relic. Each system
+// is a place with a kind, a look, and a discovery payload; distance
+// from the home beacon scales the reward, so the map itself argues
+// for going further. Stations carry their own market prices and
 // fuel tariffs, asteroid belts drift between the lanes, haulers ply
 // their routes, and wrecks wait to be salvaged — the dark is busy.
 
@@ -23,11 +28,14 @@ const PLANET_TINTS = [
   ['#5fc8b8', '#27695e'], ['#d86a4e', '#8c3320'], ['#88c0e8', '#3a6a9a'],
   ['#e8d88a', '#9a8a3a'],
 ];
+// Twenty-six systems: eight planets to land on, four free ports,
+// three relic ruins, three bright comets, and eight anomalies whose
+// tuning stacks — the deep chart is anomaly country.
 const SYSTEM_PLAN = [
-  'planet', 'station', 'planet', 'ruin', 'comet', 'planet', 'anomaly',
-  'station', 'planet', 'ruin', 'comet', 'planet', 'anomaly', 'planet',
-  'station', 'planet', 'ruin', 'anomaly', 'comet', 'planet', 'station',
-  'anomaly',
+  'planet', 'station', 'anomaly', 'planet', 'ruin', 'comet', 'planet',
+  'anomaly', 'station', 'planet', 'ruin', 'anomaly', 'comet', 'planet',
+  'anomaly', 'station', 'planet', 'ruin', 'anomaly', 'comet', 'planet',
+  'anomaly', 'station', 'planet', 'anomaly', 'anomaly',
 ];
 const DISCOVERY_TEXT = {
   planet: ['Surveyed a living coastline', 'Mapped a storm belt', 'Catalogued glass dunes'],
@@ -120,7 +128,7 @@ export function buildSector(seed) {
     const x = 350 + rand() * (WORLD_WIDTH - 700);
     const y = 300 + rand() * (WORLD_HEIGHT - 600);
     const farFromHome = Math.hypot(x - HOME_X, y - HOME_Y) > 520;
-    const spaced = systems.every((s) => Math.hypot(s.x - x, s.y - y) > 520);
+    const spaced = systems.every((s) => Math.hypot(s.x - x, s.y - y) > 455);
     if (!farFromHome || !spaced) continue;
     const kind = SYSTEM_PLAN[systems.length];
     const distance = Math.hypot(x - HOME_X, y - HOME_Y);
@@ -156,7 +164,103 @@ export function buildSector(seed) {
   upgradeHosts.forEach((host, i) => {
     host.upgrade = upgrades[i % upgrades.length];
   });
+  // The farthest anomaly is warded: a guardian construct bars its
+  // relic until driven off, so the richest signal in the sector is
+  // also the one that fights back.
+  const anomalies = systems.filter((s) => s.kind === 'anomaly');
+  if (anomalies.length > 0) {
+    const warded = anomalies.reduce((far, s) => (s.reach > far.reach ? s : far), anomalies[0]);
+    warded.warded = true;
+    warded.guardianDown = false;
+  }
   return systems;
+}
+
+// Four named nebula regions. Inside one the scanner is dampened
+// but every reading is worth double — the chart's richest water
+// is also its murkiest, and the route in is a decision.
+const REGION_PLAN = [
+  { name: 'Vesper Shallows', x: 1500, y: 900, r: 780, tint: 'rgba(110,160,255,0.16)', edge: 'rgba(140,190,255,0.55)' },
+  { name: 'Cinder Reach', x: 3900, y: 800, r: 860, tint: 'rgba(255,150,90,0.15)', edge: 'rgba(255,180,120,0.55)' },
+  { name: 'The Quiet Expanse', x: 2700, y: 2700, r: 920, tint: 'rgba(150,220,190,0.14)', edge: 'rgba(170,240,210,0.5)' },
+  { name: 'Gloaming Deep', x: 4500, y: 2900, r: 800, tint: 'rgba(190,140,255,0.16)', edge: 'rgba(210,170,255,0.55)' },
+];
+
+export function buildRegions() {
+  return REGION_PLAN.map((region) => ({ ...region }));
+}
+
+export function regionAt(regions, x, y) {
+  for (const region of regions) {
+    if (Math.hypot(x - region.x, y - region.y) <= region.r) return region;
+  }
+  return null;
+}
+
+// Twelve relay beacons: dead chart-relays from the last survey.
+// Hold the array on one and it joins the network — revealing the
+// signals around it and stretching the scanner a little further.
+export function buildRelays(seed) {
+  const rand = seededRandom(seed * 31 + 7);
+  const relays = [];
+  let guard = 0;
+  while (relays.length < 12 && guard++ < 4000) {
+    const x = 420 + rand() * (WORLD_WIDTH - 840);
+    const y = 360 + rand() * (WORLD_HEIGHT - 720);
+    if (Math.hypot(x - HOME_X, y - HOME_Y) < 620) continue;
+    if (!relays.every((r) => Math.hypot(r.x - x, r.y - y) > 640)) continue;
+    relays.push({
+      id: relays.length,
+      x,
+      y,
+      linked: false,
+      linkProgress: 0,
+      pulse: rand() * Math.PI * 2,
+      name: 'Relay ' + String.fromCharCode(65 + relays.length),
+    });
+  }
+  return relays;
+}
+
+// Twenty-four escape pods from a lost convoy, drifting with
+// survivors aboard. Close in and the tractor takes them — the
+// first five survivors crew the ship and earn their berths.
+const POD_NAMES = [
+  'SS Meridian', 'Kestrel', 'Long Haul', 'Pale Runner', 'Tug Annika',
+  'Bright Cargo', 'Old Surveyor', 'Night Ferry', 'Cinder Line', 'Veyra Dawn',
+  'Slow Comet', 'Harbour Light',
+];
+
+export function buildPods(seed) {
+  const rand = seededRandom(seed * 53 + 19);
+  const pods = [];
+  for (let i = 0; i < 24; i++) {
+    pods.push({
+      id: i,
+      x: 500 + rand() * (WORLD_WIDTH - 1000),
+      y: 420 + rand() * (WORLD_HEIGHT - 840),
+      vx: (rand() - 0.5) * 6,
+      vy: (rand() - 0.5) * 6,
+      angle: rand() * Math.PI * 2,
+      rescued: false,
+      rescueProgress: 0,
+      blink: rand() * Math.PI * 2,
+      ship: POD_NAMES[i % POD_NAMES.length],
+    });
+  }
+  return pods;
+}
+
+export function stepPods(pods, dt) {
+  for (const pod of pods) {
+    if (pod.rescued) continue;
+    pod.x += pod.vx * dt;
+    pod.y += pod.vy * dt;
+    pod.angle += dt * 0.25;
+    pod.blink += dt * 3;
+    if (pod.x < 120 || pod.x > WORLD_WIDTH - 120) pod.vx *= -1;
+    if (pod.y < 120 || pod.y > WORLD_HEIGHT - 120) pod.vy *= -1;
+  }
 }
 
 export function buildAsteroidBelts(seed) {

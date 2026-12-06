@@ -17,11 +17,11 @@ function distanceBetween(a, b) {
 // units. The drive's burn factor counts: an anomaly-tuned drive
 // stretches every tank, and the chart ring grows with it.
 export function fuelRangeUnits(ship) {
-  return Math.round(ship.fuel / (FUEL_PER_UNIT * ship.burnFactor));
+  return Math.round(ship.fuel / (FUEL_PER_UNIT * ship.burnFactor * (ship.crewBurnMul || 1)));
 }
 
 export function fuelForLeg(ship, distance) {
-  return Math.ceil(distance * FUEL_PER_UNIT * ship.burnFactor);
+  return Math.ceil(distance * FUEL_PER_UNIT * ship.burnFactor * (ship.crewBurnMul || 1));
 }
 
 // A leg is a stranded risk when it would leave less than a fifth

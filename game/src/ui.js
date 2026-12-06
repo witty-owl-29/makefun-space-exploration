@@ -16,6 +16,9 @@ import { UPGRADE_LINES, upgradePrice } from './shop.js';
 import { contractStatusLine, contractTarget } from './contracts.js';
 import { haulHint } from './trade.js';
 import { roverStatusLine } from './rover.js';
+import {
+  CREW_ROLES, MEDALS, expeditionCounters, medalsEarned,
+} from './expedition.js';
 
 const INK = 'rgba(8,12,24,0.93)';
 const BRASS = '#f3d98b';
@@ -80,7 +83,7 @@ function drawShipGauges(ctx, state) {
 }
 
 function drawMissionClock(ctx, state) {
-  panel(ctx, 340, 16, 600, 104);
+  panel(ctx, 340, 16, 600, 128);
   ctx.textAlign = 'center';
   ctx.font = '700 15px Georgia, serif';
   ctx.fillStyle = '#9fe8ff';
@@ -99,6 +102,15 @@ function drawMissionClock(ctx, state) {
   ctx.fillText(
     `GOAL: CHART ${CHART_TARGET} SYSTEMS • FIND ${RELIC_TARGET} RELICS  ·  relics ${state.relics || 0}/${RELIC_TARGET}`,
     640, 111,
+  );
+  // The expedition counters: the whole side-expedition in one
+  // line — relay web, rescues, berths, honours.
+  const counters = expeditionCounters(state);
+  ctx.font = '700 13px Georgia, serif';
+  ctx.fillStyle = '#9fe8ff';
+  ctx.fillText(
+    `RELAYS ${counters.relays}  ·  PODS RESCUED ${counters.pods}  ·  CREW ${counters.crew}  ·  🏅 MEDALS ${counters.medals}`,
+    640, 132,
   );
 }
 
@@ -170,6 +182,33 @@ function drawMinimap(ctx, state) {
     const [wx, wy] = toMap(wreck.x, wreck.y);
     ctx.fillStyle = '#ffd98a';
     ctx.fillRect(wx - 2.5, wy - 2.5, 5, 5);
+  }
+  for (const region of state.regions) {
+    const [rx, ry] = toMap(region.x, region.y);
+    ctx.strokeStyle = region.edge;
+    ctx.setLineDash([3, 3]);
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(rx, ry, (region.r / WORLD_WIDTH) * mapW, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  for (const relay of state.relays) {
+    const [rx, ry] = toMap(relay.x, relay.y);
+    ctx.fillStyle = relay.linked ? '#7fd4ff' : 'rgba(150,168,200,0.7)';
+    ctx.save();
+    ctx.translate(rx, ry);
+    ctx.rotate(Math.PI / 4);
+    ctx.fillRect(-2.4, -2.4, 4.8, 4.8);
+    ctx.restore();
+  }
+  for (const pod of state.pods) {
+    if (pod.rescued) continue;
+    const [px, py] = toMap(pod.x, pod.y);
+    ctx.fillStyle = 'rgba(255,180,90,0.85)';
+    ctx.beginPath();
+    ctx.arc(px, py, 2, 0, Math.PI * 2);
+    ctx.fill();
   }
   if (state.events.distress) {
     const [dx, dy] = toMap(state.events.distress.x, state.events.distress.y);
@@ -289,7 +328,8 @@ function drawPrompt(ctx, state) {
   }
   const system = near.system;
   let text = '';
-  if (!system.charted) text = `Hold E to scan ${system.name} (${Math.round(near.distance)} away)`;
+  if (system.warded && !system.guardianDown) text = `⚠ ${system.name} is WARDED — drive off the guardian to scan`;
+  else if (!system.charted) text = `Hold E to scan ${system.name} (${Math.round(near.distance)} away)`;
   else if (system.kind === 'station') text = `E dock at ${system.name} — market, shop, contracts`;
   else if (system.kind === 'comet' && system.iceLeft > 0) text = `E harvest comet ice at ${system.name}`;
   else if (system.kind === 'planet' && !system.deepSurveyed) text = `L land on ${system.name} · hold E for a deep survey (+2 data)`;
@@ -436,14 +476,14 @@ function drawBanner(ctx, state, dt) {
   }
   if (current) detailLines.push(current);
   const shown = detailLines.slice(0, 2);
-  panel(ctx, 340, 130, 600, 54 + shown.length * 21);
+  panel(ctx, 340, 154, 600, 54 + shown.length * 21);
   ctx.textAlign = 'center';
   ctx.font = '700 23px Georgia, serif';
   ctx.fillStyle = BRASS;
-  ctx.fillText('✦ ' + state.banner.title, 640, 162);
+  ctx.fillText('✦ ' + state.banner.title, 640, 186);
   ctx.font = '14.5px Georgia, serif';
   ctx.fillStyle = PARCHMENT;
-  shown.forEach((line, i) => ctx.fillText(line, 640, 187 + i * 21));
+  shown.forEach((line, i) => ctx.fillText(line, 640, 211 + i * 21));
   ctx.globalAlpha = 1;
 }
 
@@ -479,11 +519,12 @@ function drawCodexPanel(ctx, state) {
   const entries = codexEntries(state);
   const gains = codexGains(state);
   // The codex takes the discovery log's berth while open: the
-  // log lists what happened, the codex lists what it changed.
+  // log lists what happened, the codex lists what it changed —
+  // discoveries, the five crew berths, and the honours board.
   const x = 884;
-  const y = 310;
+  const y = 302;
   const w = 380;
-  const h = 268;
+  const h = 398;
   panel(ctx, x, y, w, h);
   ctx.textAlign = 'left';
   ctx.font = '700 16px Georgia, serif';
@@ -501,27 +542,58 @@ function drawCodexPanel(ctx, state) {
     ctx.fillText('No discoveries yet — scan a signal to open the codex.', x + 16, ly);
     ly += 24;
   }
-  for (const entry of entries.slice(0, 3)) {
-    ctx.font = '700 14px Georgia, serif';
+  for (const entry of entries.slice(0, 2)) {
+    ctx.font = '700 13px Georgia, serif';
     ctx.fillStyle = PARCHMENT;
     ctx.fillText(`${entry.systemName} · ${entry.className}`, x + 16, ly);
+    const nameWidth = ctx.measureText(`${entry.systemName} · ${entry.className}`).width;
     ctx.font = '12px Georgia, serif';
     ctx.fillStyle = GOOD;
-    ctx.fillText(`⚙ ${entry.effectName}`, x + 16, ly + 16);
-    ly += 38;
+    ctx.fillText(`⚙ ${entry.effectName}`, x + 16 + nameWidth + 12, ly);
+    ly += 20;
   }
-  if (entries.length > 3) {
+  if (entries.length > 2) {
     ctx.font = '12px Georgia, serif';
     ctx.fillStyle = DIM;
-    ctx.fillText(`…and ${entries.length - 3} earlier finds in the log`, x + 16, ly);
-    ly += 18;
+    ctx.fillText(`…and ${entries.length - 2} earlier finds in the log`, x + 16, ly);
+    ly += 17;
   }
-  for (const gain of gains) {
+  for (const gain of gains.slice(0, 3)) {
     ctx.font = '700 12.5px Georgia, serif';
     ctx.fillStyle = '#9fe8ff';
     ctx.fillText(`✦ ${gain}`, x + 16, ly);
-    ly += 19;
+    ly += 17;
   }
+  // The five berths: who flies with you, and what each berth does.
+  ly += 6;
+  ctx.font = '700 14px Georgia, serif';
+  ctx.fillStyle = BRASS;
+  ctx.fillText(`CREW BERTHS ${(state.crew || []).length}/5 — rescue pods to crew the ship`, x + 16, ly);
+  ly += 20;
+  CREW_ROLES.forEach((role, i) => {
+    const aboard = (state.crew || [])[i];
+    ctx.font = aboard ? '700 12.5px Georgia, serif' : '12.5px Georgia, serif';
+    ctx.fillStyle = aboard ? PARCHMENT : DIM;
+    ctx.fillText(
+      aboard ? `${role.name} · ${role.role} — ${role.detail}` : `${role.role} berth empty — rescue a pod`,
+      x + 16, ly,
+    );
+    ly += 16;
+  });
+  // The honours board: twelve medals, earned in gold.
+  ly += 6;
+  ctx.font = '700 14px Georgia, serif';
+  ctx.fillStyle = BRASS;
+  ctx.fillText(`🏅 MEDALS ${medalsEarned(state)}/12`, x + 16, ly);
+  ly += 20;
+  MEDALS.forEach((medal, i) => {
+    const earned = state.medals && state.medals[medal.id];
+    const colX = x + 16 + (i % 2) * 186;
+    const rowY = ly + Math.floor(i / 2) * 16;
+    ctx.font = earned ? '700 12px Georgia, serif' : '12px Georgia, serif';
+    ctx.fillStyle = earned ? '#ffd98a' : DIM;
+    ctx.fillText(`${earned ? '🏅' : '·'} ${medal.name}`, colX, rowY);
+  });
 }
 
 function drawDockPanel(ctx, state) {
@@ -648,6 +720,30 @@ function drawSectorMap(ctx, state) {
     ctx.stroke();
   }
   const toMap = (wx, wy) => [mapX + (wx / WORLD_WIDTH) * mapW, mapY + (wy / WORLD_HEIGHT) * mapH];
+  // The four nebula regions underlie the chart: tinted water the
+  // route must price in — murkier scans, richer readings.
+  for (const region of state.regions) {
+    const [rx, ry] = toMap(region.x, region.y);
+    const rr = (region.r / WORLD_WIDTH) * mapW;
+    ctx.fillStyle = region.tint;
+    ctx.beginPath();
+    ctx.arc(rx, ry, rr, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = region.edge;
+    ctx.setLineDash([6, 5]);
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(rx, ry, rr, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.font = '700 12.5px Georgia, serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(230,240,255,0.9)';
+    ctx.fillText(region.name.toUpperCase(), rx, ry - rr * 0.62);
+    ctx.font = '11px Georgia, serif';
+    ctx.fillStyle = DIM;
+    ctx.fillText('nebula · data ×2', rx, ry - rr * 0.62 + 15);
+  }
   // The fuel-range ring: everything inside the cyan circle is
   // reachable on the fuel aboard; beyond it, the chart is a
   // promise the tanks cannot keep yet.
@@ -763,6 +859,61 @@ function drawSectorMap(ctx, state) {
     ctx.textAlign = 'center';
     ctx.fillText('salvage', wx, wy - 10);
   }
+  // The relay web: linked beacons joined, dead ones waiting.
+  const linkedRelays = state.relays.filter((relay) => relay.linked);
+  ctx.strokeStyle = 'rgba(127,212,255,0.4)';
+  ctx.lineWidth = 1.3;
+  for (let i = 0; i < linkedRelays.length; i++) {
+    for (let j = i + 1; j < linkedRelays.length; j++) {
+      const a = linkedRelays[i];
+      const b = linkedRelays[j];
+      if (Math.hypot(a.x - b.x, a.y - b.y) > 1700) continue;
+      const [ax, ay] = toMap(a.x, a.y);
+      const [bx, by] = toMap(b.x, b.y);
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      ctx.stroke();
+    }
+  }
+  for (const relay of state.relays) {
+    const [rx, ry] = toMap(relay.x, relay.y);
+    ctx.fillStyle = relay.linked ? '#7fd4ff' : 'rgba(150,168,200,0.75)';
+    ctx.save();
+    ctx.translate(rx, ry);
+    ctx.rotate(Math.PI / 4);
+    ctx.fillRect(-4.4, -4.4, 8.8, 8.8);
+    ctx.restore();
+    if (relay.linked) {
+      ctx.font = '10.5px Georgia, serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#9fe8ff';
+      ctx.fillText(relay.name, rx, ry - 10);
+    }
+  }
+  for (const pod of state.pods) {
+    if (pod.rescued) continue;
+    const [px, py] = toMap(pod.x, pod.y);
+    ctx.fillStyle = 'rgba(255,180,90,0.9)';
+    ctx.beginPath();
+    ctx.arc(px, py, 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const wardedSystem = state.systems.find((s) => s.warded && !s.guardianDown);
+  if (wardedSystem) {
+    const [wx, wy] = toMap(wardedSystem.x, wardedSystem.y);
+    ctx.strokeStyle = 'rgba(255,110,90,0.85)';
+    ctx.setLineDash([5, 4]);
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(wx, wy, 16, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.font = '700 11.5px Georgia, serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#ff9a8a';
+    ctx.fillText('WARDED', wx, wy + 30);
+  }
   if (state.events.distress) {
     const [dx, dy] = toMap(state.events.distress.x, state.events.distress.y);
     ctx.fillStyle = '#ffb45a';
@@ -842,7 +993,7 @@ function drawSectorMap(ctx, state) {
   ctx.font = '13px Georgia, serif';
   ctx.fillStyle = DIM;
   ctx.textAlign = 'left';
-  ctx.fillText('● planet (land + rover)   ⬢ station (market · shop · contracts)   ▲ ruin   ☄ comet   ✦ anomaly   ? unmapped signal', x + 26, y + h - 20);
+  ctx.fillText('● planet (land + rover)   ⬢ station   ▲ ruin   ☄ comet   ✦ anomaly   ◆ relay (hold E to link)   · pod (rescue)   ? unmapped signal', x + 26, y + h - 20);
 }
 
 function drawSurveyPanel(ctx, state) {
@@ -915,6 +1066,18 @@ export function drawHud(ctx, state, dt) {
     ctx.font = '700 15px Georgia, serif';
     ctx.fillStyle = '#ffb45a';
     ctx.fillText(`☀ SOLAR STORM — scanner halved (${Math.ceil(state.events.stormLeft)}s)`, 30, 244);
+  }
+  if (state.currentRegion && !state.ship.landedAt && !state.ship.dockedAt && !state.mapOpen) {
+    ctx.textAlign = 'left';
+    ctx.font = '700 15px Georgia, serif';
+    ctx.fillStyle = '#cfe8ff';
+    ctx.fillText(`◌ ${state.currentRegion.name} — nebula: scanner dampened, survey data ×2`, 30, 292);
+  }
+  if (state.combat.guardian && !state.mapOpen) {
+    ctx.textAlign = 'left';
+    ctx.font = '700 15px Georgia, serif';
+    ctx.fillStyle = '#ff9a8a';
+    ctx.fillText('⚠ THE WARDEN — break its rings to open the warded relic', 30, 316);
   }
   drawDockPanel(ctx, state);
   drawSectorMap(ctx, state);

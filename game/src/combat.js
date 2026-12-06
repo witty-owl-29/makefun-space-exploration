@@ -1,8 +1,11 @@
 // Hazards: pirate drones hunt the far lanes where the charting pays
-// best, and asteroid belts punish a careless line. The ship answers
-// with a nose cannon (mouse click or Space), a shield that drinks the
-// first hits, and a hull that remembers the rest until a dock repairs
-// it. Running is always an option; so is standing and fighting.
+// best, asteroid belts punish a careless line, and the warded
+// anomaly keeps a guardian — a ringed construct that orbits its
+// relic, answers fire with spreads, and bars the scan until it is
+// driven off. The ship answers with a nose cannon (mouse click or
+// Space), a shield that drinks the first hits, and a hull that
+// remembers the rest until a dock repairs it. Running is always an
+// option; so is standing and fighting.
 
 import { HOME_X, HOME_Y } from './world.js';
 import { addCargo, damageShip, shipSpeed } from './ship.js';
@@ -13,7 +16,110 @@ const BULLET_SPEED = 620;
 const BULLET_LIFE = 1.1;
 
 export function createCombat() {
-  return { drones: [], bullets: [], explosions: [], spawnTimer: 8 };
+  return { drones: [], bullets: [], explosions: [], spawnTimer: 8, guardian: null };
+}
+
+const GUARDIAN_WAKE_RANGE = 640;
+const GUARDIAN_ORBIT = 150;
+const GUARDIAN_HP = 18;
+
+// The guardian wakes when the ship closes on its ward and holds an
+// orbit around the anomaly, strafing to keep its rings between the
+// cannon and the relic. Below half strength it enrages: tighter
+// orbit, faster spreads. Driving it off drops the ward for good.
+function stepGuardian(state, combat, dt) {
+  const ship = state.ship;
+  const warded = state.systems.find((s) => s.warded && !s.guardianDown);
+  if (!warded) {
+    combat.guardian = null;
+    return;
+  }
+  const distToWard = Math.hypot(ship.x - warded.x, ship.y - warded.y);
+  if (!combat.guardian) {
+    if (distToWard > GUARDIAN_WAKE_RANGE || ship.landedAt || ship.dockedAt) return;
+    combat.guardian = {
+      x: warded.x + GUARDIAN_ORBIT,
+      y: warded.y,
+      vx: 0,
+      vy: 0,
+      hp: GUARDIAN_HP,
+      maxHp: GUARDIAN_HP,
+      orbitAngle: 0,
+      fireTimer: 1.4,
+      spin: 0,
+      enraged: false,
+    };
+    state.banner = {
+      title: '⚠ The Warden wakes',
+      detail: 'A guardian bars this relic — drive it off to drop the ward',
+      ttl: 3.2,
+    };
+    state.audio.alarm();
+    return;
+  }
+  const guardian = combat.guardian;
+  guardian.spin += dt * (guardian.enraged ? 3.2 : 1.6);
+  guardian.enraged = guardian.hp <= guardian.maxHp / 2;
+  const orbit = guardian.enraged ? 105 : GUARDIAN_ORBIT;
+  guardian.orbitAngle += dt * (guardian.enraged ? 1.15 : 0.7);
+  const anchorX = warded.x + Math.cos(guardian.orbitAngle) * orbit;
+  const anchorY = warded.y + Math.sin(guardian.orbitAngle) * orbit;
+  guardian.vx += (anchorX - guardian.x) * 2.6 * dt;
+  guardian.vy += (anchorY - guardian.y) * 2.6 * dt;
+  guardian.vx *= Math.max(0, 1 - 1.8 * dt);
+  guardian.vy *= Math.max(0, 1 - 1.8 * dt);
+  guardian.x += guardian.vx * dt;
+  guardian.y += guardian.vy * dt;
+  const dx = ship.x - guardian.x;
+  const dy = ship.y - guardian.y;
+  const dist = Math.hypot(dx, dy) || 1;
+  guardian.fireTimer -= dt;
+  if (dist < 560 && guardian.fireTimer <= 0 && !ship.dockedAt && !ship.landedAt) {
+    guardian.fireTimer = guardian.enraged ? 0.85 : 1.5;
+    const base = Math.atan2(dy, dx);
+    const spread = guardian.enraged ? [-0.16, 0, 0.16] : [0];
+    for (const offset of spread) {
+      combat.bullets.push({
+        x: guardian.x,
+        y: guardian.y,
+        vx: Math.cos(base + offset) * 420,
+        vy: Math.sin(base + offset) * 420,
+        ttl: BULLET_LIFE,
+        friendly: false,
+        damage: 7,
+      });
+    }
+    state.audio.enemyShoot();
+  }
+  if (dist < 52) {
+    const hurt = damageShip(ship, 12);
+    state.shake = Math.max(state.shake || 0, hurt > 0 ? 0.6 : 0.3);
+    ship.vx += (dx / dist) * 160;
+    ship.vy += (dy / dist) * 160;
+    state.audio.hit();
+  }
+}
+
+function breakWard(state, combat, warded) {
+  warded.guardianDown = true;
+  combat.guardian = null;
+  explode(combat, warded.x, warded.y, true);
+  state.credits += 120;
+  const gotRelic = addCargo(state.ship, 'artifact', 1) > 0;
+  if (gotRelic) state.relics = (state.relics || 0) + 1;
+  state.log.unshift({
+    title: 'The Warden is driven off',
+    detail: `Ward broken over ${warded.name} · +120 cr${gotRelic ? ' · warded relic recovered' : ' · hold full — relic left in the vault'}`,
+    day: state.day,
+  });
+  state.log = state.log.slice(0, 7);
+  state.banner = {
+    title: '✦ Ward broken',
+    detail: `${warded.name} is open — scan it for the deep chart`,
+    ttl: 3.4,
+  };
+  state.audio.explosion();
+  state.shake = Math.max(state.shake || 0, 0.5);
 }
 
 function spawnDrone(state, combat) {
@@ -111,7 +217,19 @@ function stepBullets(state, combat, dt) {
     }
     if (bullet.friendly) {
       let consumed = false;
-      for (let j = combat.drones.length - 1; j >= 0; j--) {
+      if (combat.guardian && Math.hypot(combat.guardian.x - bullet.x, combat.guardian.y - bullet.y) < 54) {
+        combat.guardian.hp -= bullet.damage;
+        consumed = true;
+        if (combat.guardian.hp <= 0) {
+          const warded = state.systems.find((s) => s.warded && !s.guardianDown);
+          explode(combat, combat.guardian.x, combat.guardian.y, true);
+          if (warded) breakWard(state, combat, warded);
+          else combat.guardian = null;
+        } else {
+          state.audio.hit();
+        }
+      }
+      for (let j = combat.drones.length - 1; j >= 0 && !consumed; j--) {
         const drone = combat.drones[j];
         if (Math.hypot(drone.x - bullet.x, drone.y - bullet.y) < 36) {
           drone.hp -= bullet.damage;
@@ -220,6 +338,7 @@ export function stepCombat(state, combat, dt) {
     }
   }
   stepDrones(state, combat, dt);
+  stepGuardian(state, combat, dt);
   stepBullets(state, combat, dt);
   stepAsteroidCollisions(state, dt);
   if (ship.hull <= 0 && !state.outcome) state.outcome = 'lost-hull';
