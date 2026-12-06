@@ -28,6 +28,16 @@ export function createRoverRun(system) {
   for (let i = 0; i < 3; i++) {
     craters.push({ x: 240 + ((seed * (i + 11) * 83) % 850), r: 34 + ((seed * (i + 5)) % 20) });
   }
+  // Every landing site hides one surface artifact on a broken
+  // pedestal, east of the lander: the rover's prize beyond the
+  // sample crystals. Two vent fields breathe between the sites —
+  // hot ground that drags at the wheels, so the road east is a
+  // decision, not a straight line.
+  const relic = { x: 1005 + (seed % 70), taken: false };
+  const vents = [
+    { x: 545 + (seed % 40), r: 54 },
+    { x: 862 + (seed % 30), r: 46 },
+  ];
   return {
     system,
     x: 640,
@@ -36,6 +46,8 @@ export function createRoverRun(system) {
     crystals,
     rocks,
     craters,
+    relic,
+    vents,
     gathered: 0,
     wheelSpin: 0,
     dust: [],
@@ -44,18 +56,37 @@ export function createRoverRun(system) {
 
 export function stepRover(state, rover, input, dt) {
   const drive = input.turn;
-  const target = drive * ROVER_SPEED;
-  rover.vx += (target - rover.vx) * Math.min(1, 5 * dt);
   if (drive !== 0) rover.facing = drive;
-  let blocked = false;
+  // Ground hazards lower the rover's target speed instead of
+  // multiplying its velocity every frame: craters are deep
+  // bowls of loose regolith, vent fields are superheated
+  // ground, rocks are rough going. Every crystal and the
+  // surface artifact stay reachable — slowly.
+  let speedFactor = 1;
   for (const crater of rover.craters) {
-    if (Math.abs(rover.x + rover.vx * dt - crater.x) < crater.r * 0.55) blocked = true;
+    if (Math.abs(rover.x - crater.x) < crater.r * 0.55) speedFactor *= 0.35;
   }
   for (const rock of rover.rocks) {
-    if (Math.abs(rover.x - rock.x) < rock.r + 16) rover.vx *= 0.55;
+    if (Math.abs(rover.x - rock.x) < rock.r + 16) speedFactor *= 0.6;
   }
-  if (!blocked) rover.x += rover.vx * dt;
-  else rover.vx = 0;
+  let inVent = false;
+  for (const vent of rover.vents || []) {
+    if (Math.abs(rover.x - vent.x) < vent.r) inVent = true;
+  }
+  if (inVent) {
+    speedFactor *= 0.5;
+    if (Math.random() < 0.6) {
+      rover.dust.push({
+        x: rover.x + (Math.random() - 0.5) * 30,
+        y: terrainHeight(rover.system, rover.x) + 2,
+        ttl: 0.4,
+        vent: true,
+      });
+    }
+  }
+  const target = drive * ROVER_SPEED * speedFactor;
+  rover.vx += (target - rover.vx) * Math.min(1, 5 * dt);
+  rover.x += rover.vx * dt;
   rover.x = Math.max(40, Math.min(SURFACE_WIDTH - 40, rover.x));
   rover.wheelSpin += rover.vx * dt * 0.06;
   if (Math.abs(rover.vx) > 30 && Math.random() < 0.5) {
@@ -84,8 +115,37 @@ export function stepRover(state, rover, input, dt) {
         day: state.day,
       });
       state.log = state.log.slice(0, 7);
+      // The seal lands as a moment on the surface, not just a
+      // line in the log: the crew sees the count climb.
+      const total = rover.crystals.length;
+      state.banner = {
+        title: `Sample sealed ${rover.gathered}/${total}`,
+        detail: `+${value} cr · +1 survey data${rover.relic && !rover.relic.taken ? ' · artifact beacon east' : ''}`,
+        ttl: 2.2,
+      };
       state.audio.harvest();
     }
+  }
+  // The surface artifact: drive onto the pedestal and the relic
+  // is sealed into the hold — the surface's answer to the ruins.
+  if (rover.relic && !rover.relic.taken && Math.abs(rover.x - rover.relic.x) < 36) {
+    rover.relic.taken = true;
+    const stowed = addCargo(state.ship, 'artifact', 1) > 0;
+    state.credits += 40;
+    state.log.unshift({
+      title: 'Surface artifact recovered',
+      detail: stowed
+        ? 'Relic artifact sealed in the hold · +40 cr finder’s fee'
+        : 'Hold full — artifact marked for a return trip · +40 cr',
+      day: state.day,
+    });
+    state.log = state.log.slice(0, 7);
+    state.banner = {
+      title: '✦ ARTIFACT FOUND ✦',
+      detail: stowed ? 'Relic artifact sealed in the hold — bank it at a dock' : 'Hold full — the artifact waits on its pedestal',
+      ttl: 3,
+    };
+    state.audio.discovery();
   }
 }
 
@@ -111,6 +171,8 @@ export function roverAtLander(rover) {
 
 export function roverStatusLine(rover) {
   const left = rover.crystals.filter((c) => !c.taken).length;
-  if (left === 0) return 'All sample crystals gathered · roll to the lander, L lifts off';
-  return `A/D drive the rover · ${left} sample crystal${left > 1 ? 's' : ''} on the surface · L at the lander lifts off`;
+  const relicLeft = rover.relic && !rover.relic.taken;
+  if (left === 0 && !relicLeft) return 'Samples sealed, artifact aboard · roll to the lander, L lifts off';
+  if (left === 0) return 'All sample crystals gathered · artifact beacon east · L at the lander lifts off';
+  return `A/D drive the rover · ${left} sample crystal${left > 1 ? 's' : ''} · mind the vent fields · L at the lander lifts off`;
 }

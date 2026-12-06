@@ -55,6 +55,37 @@ export function sellCommodity(state, station, commodityId) {
   return { ok: true, price };
 }
 
+// Survey data is the expedition's real cargo: every reading the
+// array gathered sells at a dock, priced off the local survey-data
+// tariff, and far docks bid hardest for readings from the deep
+// dark. Selling the whole archive in one keystroke is the moment
+// a long route turns back into credits.
+export function surveyDataPerPoint(station) {
+  return Math.max(1, Math.round(station.market.prices.data / 4));
+}
+
+export function surveyDataValue(state, station) {
+  return Math.round(state.data * surveyDataPerPoint(station) * crewSellMul(state));
+}
+
+export function sellSurveyData(state, station) {
+  if (!station) return { ok: false, reason: 'Not docked' };
+  if (state.data <= 0) return { ok: false, reason: 'No survey data to sell' };
+  const sold = state.data;
+  const total = surveyDataValue(state, station);
+  state.data = 0;
+  state.credits += total;
+  if (station.market && station.market.reach > 0.72) state.deepTradeDone = true;
+  state.log.unshift({
+    title: 'Survey data sold',
+    detail: `${sold} readings archived at ${station.name} · +${total} cr`,
+    day: state.day,
+  });
+  state.log = state.log.slice(0, 7);
+  state.audio.trade();
+  return { ok: true, sold, total, per: surveyDataPerPoint(station) };
+}
+
 export function driftPrices(station, rand) {
   for (const commodity of COMMODITIES) {
     const swing = 0.85 + rand() * 0.35;

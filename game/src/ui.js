@@ -14,7 +14,7 @@ import {
 import { cargoUsed, shipSpeed } from './ship.js';
 import { UPGRADE_LINES, upgradePrice } from './shop.js';
 import { contractStatusLine, contractTarget } from './contracts.js';
-import { haulHint } from './trade.js';
+import { haulHint, surveyDataPerPoint, surveyDataValue } from './trade.js';
 import { roverStatusLine } from './rover.js';
 import {
   CREW_ROLES, MEDALS, expeditionCounters, medalsEarned,
@@ -27,8 +27,8 @@ const DIM = '#9fb0cc';
 const GOOD = '#9fd8a8';
 const BAD = '#e05a4e';
 
-function panel(ctx, x, y, w, h) {
-  ctx.fillStyle = INK;
+function panel(ctx, x, y, w, h, fill = INK) {
+  ctx.fillStyle = fill;
   ctx.strokeStyle = 'rgba(243,217,139,0.5)';
   ctx.lineWidth = 1.5;
   ctx.beginPath();
@@ -337,17 +337,19 @@ function drawPrompt(ctx, state) {
   else text = `${system.name} is charted — onward`;
   ctx.fillStyle = BRASS;
   ctx.fillText(text, 640, 692);
+  // The scan bar rides under the mission clock, clear of the
+  // world below it.
   if (state.scanner.progress > 0) {
     ctx.fillStyle = 'rgba(255,255,255,0.15)';
-    ctx.fillRect(490, 656, 300, 10);
+    ctx.fillRect(490, 152, 300, 10);
     ctx.fillStyle = '#7fd4ff';
-    ctx.fillRect(490, 656, 300 * state.scanner.progress, 10);
+    ctx.fillRect(490, 152, 300 * state.scanner.progress, 10);
   }
   if (state.scanner.mineProgress > 0) {
     ctx.fillStyle = 'rgba(255,255,255,0.15)';
-    ctx.fillRect(490, 656, 300, 10);
+    ctx.fillRect(490, 152, 300, 10);
     ctx.fillStyle = '#ffd98a';
-    ctx.fillRect(490, 656, 300 * state.scanner.mineProgress, 10);
+    ctx.fillRect(490, 152, 300 * state.scanner.mineProgress, 10);
   }
 }
 
@@ -596,86 +598,189 @@ function drawCodexPanel(ctx, state) {
   });
 }
 
+// The dock vignette: the station ring and the ship made fast,
+// drawn in the panel header so the dock reads as a place the
+// ship is physically inside, not a menu floating in space.
+function drawDockVignette(ctx, cx, cy, state) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.strokeStyle = 'rgba(127,212,255,0.3)';
+  ctx.setLineDash([7, 6]);
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(0, 0, 58, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.strokeStyle = '#d9c48a';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.arc(0, 0, 34, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.fillStyle = '#8fa0bd';
+  ctx.fillRect(-4, -50, 8, 100);
+  ctx.fillRect(-50, -4, 100, 8);
+  ctx.fillStyle = '#f3d98b';
+  ctx.beginPath();
+  ctx.arc(0, 0, 10, 0, Math.PI * 2);
+  ctx.fill();
+  for (let i = 0; i < 4; i++) {
+    const a = (i * Math.PI) / 2;
+    ctx.fillStyle = i % 2 === 0 ? '#ff6b5e' : '#9fd8a8';
+    ctx.beginPath();
+    ctx.arc(Math.cos(a) * 47, Math.sin(a) * 47, 3.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // The ship, docked at the ring's lower arm.
+  ctx.save();
+  ctx.translate(0, 52);
+  ctx.scale(1.15, 1.15);
+  ctx.fillStyle = '#e8e4d8';
+  ctx.beginPath();
+  ctx.moveTo(0, -20);
+  ctx.lineTo(7, 8);
+  ctx.lineTo(16, 16);
+  ctx.lineTo(4, 12);
+  ctx.lineTo(0, 15);
+  ctx.lineTo(-4, 12);
+  ctx.lineTo(-16, 16);
+  ctx.lineTo(-7, 8);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#b0413e';
+  ctx.fillRect(-7, 6, 14, 5);
+  ctx.fillStyle = '#7fd4ff';
+  ctx.beginPath();
+  ctx.ellipse(0, -8, 3.4, 5, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+  ctx.restore();
+  ctx.textAlign = 'center';
+  ctx.font = '700 12px Georgia, serif';
+  ctx.fillStyle = DIM;
+  ctx.fillText(`Day ${state.day} · charted ${state.charted}/${CHART_TARGET} · relics ${state.relics || 0}/${RELIC_TARGET}`, cx, cy + 92);
+  ctx.textAlign = 'left';
+}
+
+// The dock: where the expedition cashes in. The survey archive
+// sells whole, the tanks and hull refill at posted prices, six
+// upgrade lines wait with their levels showing, and the contract
+// board posts the next road. Every figure on this panel is a
+// decision the next leg of the flight will feel.
 function drawDockPanel(ctx, state) {
   const station = state.ship.dockedAt;
   if (!station) return;
-  const x = 190;
-  const y = 96;
-  const w = 900;
-  const h = 540;
-  panel(ctx, x, y, w, h);
+  const ship = state.ship;
+  const x = 120;
+  const y = 188;
+  const w = 1040;
+  const h = 504;
+  panel(ctx, x, y, w, h, 'rgba(8,12,24,0.97)');
   ctx.textAlign = 'left';
-  ctx.font = '700 26px Georgia, serif';
+  ctx.font = '700 30px Georgia, serif';
   ctx.fillStyle = BRASS;
-  ctx.fillText(`${station.name} dock`, x + 28, y + 44);
-  ctx.font = '15px Georgia, serif';
+  ctx.fillText(`⚓ DOCKED · ${station.name}`, x + 30, y + 44);
+  ctx.font = '700 16px Georgia, serif';
   ctx.fillStyle = PARCHMENT;
   ctx.fillText(
-    `${state.credits} credits · fuel ${Math.ceil(state.ship.fuel)}/${state.ship.fuelCapacity} · hull ${Math.ceil(state.ship.hull)}/${state.ship.hullMax} · cargo ${cargoUsed(state.ship)}/${state.ship.cargoMax}`,
-    x + 28,
-    y + 72,
+    `${state.credits} credits · fuel ${Math.ceil(ship.fuel)}/${ship.fuelCapacity} · hull ${Math.ceil(ship.hull)}/${ship.hullMax} · cargo ${cargoUsed(ship)}/${ship.cargoMax} · ${state.data} survey data`,
+    x + 30,
+    y + 70,
   );
-  ctx.font = '13.5px Georgia, serif';
-  ctx.fillStyle = DIM;
-  ctx.fillText(state.dockMessage || '', x + 28, y + 96);
+  ctx.font = '700 14.5px Georgia, serif';
   ctx.fillStyle = GOOD;
-  ctx.fillText(haulHint(state, station), x + 28, y + 118);
+  ctx.fillText(state.dockMessage || haulHint(state, station), x + 30, y + 94);
+  drawDockVignette(ctx, x + w - 110, y + 62, state);
+
+  // The archive sale: the whole survey, priced, one keystroke.
+  const dataValue = surveyDataValue(state, station);
+  ctx.fillStyle = 'rgba(159,216,168,0.13)';
+  ctx.strokeStyle = 'rgba(159,216,168,0.65)';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.roundRect(x + 28, y + 106, 560, 42, 8);
+  ctx.fill();
+  ctx.stroke();
+  ctx.font = '700 17px Georgia, serif';
+  ctx.fillStyle = '#bff0c8';
+  ctx.fillText(
+    `[9] SELL SURVEY DATA — ${state.data} data → +${dataValue} cr`,
+    x + 44,
+    y + 133,
+  );
+  ctx.font = '600 12.5px Georgia, serif';
+  ctx.fillStyle = DIM;
+  ctx.fillText(`${surveyDataPerPoint(station)} cr per reading · ${richnessLabel(station.market.reach || 0)}`, x + 44, y + 166);
 
   ctx.font = '700 17px Georgia, serif';
   ctx.fillStyle = BRASS;
-  ctx.fillText(`MARKET — keys 1-4 buy · 5-8 sell · ${richnessLabel(station.market.reach || 0)}`, x + 28, y + 152);
-  ctx.font = '15px Georgia, serif';
+  ctx.fillText('MARKET — 1–4 buy · 5–8 sell', x + 28, y + 194);
+  ctx.font = '15.5px Georgia, serif';
   COMMODITIES.forEach((commodity, i) => {
-    const ly = y + 180 + i * 26;
+    const ly = y + 220 + i * 25;
     ctx.fillStyle = PARCHMENT;
     ctx.fillText(
-      `[${i + 1}] ${commodity.name} — ${station.market.prices[commodity.id]} cr · in hold: ${state.ship.cargo[commodity.id]}`,
+      `[${i + 1}] ${commodity.name} — ${station.market.prices[commodity.id]} cr · in hold: ${ship.cargo[commodity.id]}`,
       x + 28,
       ly,
     );
     ctx.fillStyle = DIM;
-    ctx.fillText(`[${i + 5}] sell`, x + 420, ly);
+    ctx.fillText(`[${i + 5}] sell`, x + 452, ly);
   });
-  ctx.font = '15px Georgia, serif';
+
+  const fuelMissing = Math.max(0, Math.round(ship.fuelCapacity - ship.fuel));
+  const fuelCost = Math.round(fuelMissing * station.market.fuelPrice);
+  const hullMissing = Math.max(0, Math.round(ship.hullMax - ship.hull));
+  const hullCost = Math.round(hullMissing * station.market.repairPrice);
+  ctx.font = '700 16px Georgia, serif';
   ctx.fillStyle = PARCHMENT;
-  ctx.fillText(`[F] Refuel — ${station.market.fuelPrice} cr per unit`, x + 28, y + 292);
-  ctx.fillText(`[H] Repair hull — ${station.market.repairPrice} cr per point`, x + 28, y + 318);
+  ctx.fillText(`[F] Refuel +${fuelMissing} fuel · ${fuelCost} cr`, x + 28, y + 332);
+  ctx.fillText(`[H] Repair +${hullMissing} hull · ${hullCost} cr`, x + 28, y + 358);
+  ctx.font = '600 13px Georgia, serif';
+  ctx.fillStyle = DIM;
+  ctx.fillText(`tariffs: fuel ${station.market.fuelPrice} cr/unit · repair ${station.market.repairPrice} cr/point`, x + 28, y + 380);
 
   ctx.font = '700 17px Georgia, serif';
   ctx.fillStyle = BRASS;
-  ctx.fillText('UPGRADE SHOP', x + 520, y + 152);
+  ctx.fillText('UPGRADE SHOP — Q–Y fit', x + 620, y + 194);
   ctx.font = '15px Georgia, serif';
   UPGRADE_LINES.forEach((line, i) => {
-    const level = state.ship.upgrades[line.id];
-    const ly = y + 180 + i * 26;
+    const level = ship.upgrades[line.id];
+    const ly = y + 220 + i * 25;
+    const pips = '●'.repeat(level) + '○'.repeat(3 - level);
     ctx.fillStyle = level >= 3 ? DIM : PARCHMENT;
     const price = level >= 3 ? 'MAX' : `${upgradePrice(line, level)} cr`;
-    ctx.fillText(`[${line.key}] ${line.name} lv${level} — ${line.blurb} · ${price}`, x + 520, ly);
+    ctx.fillText(`[${line.key}] ${line.name} ${pips} — ${line.blurb} · ${price}`, x + 620, ly);
   });
+  ctx.font = '600 13px Georgia, serif';
+  ctx.fillStyle = DIM;
+  ctx.fillText(haulHint(state, station), x + 620, y + 380);
 
   ctx.font = '700 17px Georgia, serif';
   ctx.fillStyle = BRASS;
-  ctx.fillText('CONTRACT BOARD — [C] accepts the first open contract', x + 28, y + 360);
+  ctx.fillText('CONTRACT BOARD — [C] accepts the first open contract', x + 28, y + 410);
   ctx.font = '15px Georgia, serif';
+  let contractY = y + 436;
   if (state.contract) {
     ctx.fillStyle = GOOD;
-    ctx.fillText(`Active: ${contractStatusLine(state)}`, x + 28, y + 388);
+    ctx.fillText(`▸ Active: ${contractStatusLine(state)}`, x + 28, contractY);
+    contractY += 26;
   }
-  station.contractsOffered.slice(0, 3).forEach((offer, i) => {
+  station.contractsOffered.slice(0, 2).forEach((offer) => {
     ctx.fillStyle = PARCHMENT;
     ctx.fillText(
-      `${i + 1}. ${offer.title} · pays ${offer.reward} cr + ${offer.dataReward} data · ${offer.daysLeft} days`,
+      `· ${offer.title} · pays ${offer.reward} cr + ${offer.dataReward} data · ${offer.daysLeft} days`,
       x + 28,
-      y + 416 + i * 26,
+      contractY,
     );
+    contractY += 26;
   });
   if (station.contractsOffered.length === 0 && !state.contract) {
     ctx.fillStyle = DIM;
-    ctx.fillText('The board is empty at this dock.', x + 28, y + 416);
+    ctx.fillText('The board is empty at this dock.', x + 28, contractY);
   }
-  ctx.font = '600 16px Georgia, serif';
+  ctx.font = '700 16px Georgia, serif';
   ctx.fillStyle = BRASS;
-  ctx.fillText('[L / Esc] Undock and fly', x + 28, y + h - 24);
+  ctx.fillText('[L / Esc] Undock and fly', x + w - 280, y + h - 22);
 }
 
 function drawSectorMap(ctx, state) {
@@ -1002,8 +1107,8 @@ function drawSurveyPanel(ctx, state) {
   const readings = surveyReadingsFor(system);
   const x = 16;
   const y = 198;
-  const w = 330;
-  const h = 196;
+  const w = 336;
+  const h = 244;
   panel(ctx, x, y, w, h);
   ctx.textAlign = 'left';
   ctx.font = '700 15px Georgia, serif';
@@ -1016,69 +1121,177 @@ function drawSurveyPanel(ctx, state) {
   ctx.fillText(`Life signs: ${readings.life}`, x + 16, y + 106);
   ctx.fillText(`Gravity: ${readings.gravity} g`, x + 16, y + 130);
   const total = state.rover.crystals.length;
+  const pips = '●'.repeat(state.rover.gathered) + '○'.repeat(Math.max(0, total - state.rover.gathered));
   ctx.fillStyle = '#ffd98a';
   ctx.font = '700 14.5px Georgia, serif';
   ctx.fillText(
-    `Samples sealed: ${state.rover.gathered}/${total} · sites left ${readings.samplesLeft}`,
+    `Samples sealed: ${state.rover.gathered}/${total} ${pips}`,
     x + 16, y + 158,
   );
+  ctx.font = '14px Georgia, serif';
+  ctx.fillStyle = state.rover.relic && state.rover.relic.taken ? GOOD : '#ffe9a8';
+  ctx.fillText(
+    state.rover.relic && state.rover.relic.taken
+      ? '✦ Surface artifact: sealed in the hold'
+      : '✦ Surface artifact: beacon east — drive to it',
+    x + 16, y + 184,
+  );
+  ctx.fillStyle = '#ffb45a';
+  ctx.fillText('⚠ Vent fields drag at the wheels', x + 16, y + 208);
   ctx.fillStyle = DIM;
   ctx.font = '13px Georgia, serif';
-  ctx.fillText('Crystals pay credits + survey data', x + 16, y + 180);
+  ctx.fillText('Crystals pay credits + survey data', x + 16, y + 230);
+}
+
+// The survey's final page: what the chart cost and what it
+// holds — systems, relics, relays, rescues, crew, and the
+// twelve medals, gold where earned. The score is the same
+// arithmetic the expedition flies by.
+function victoryScore(state) {
+  return state.charted * 100 + state.credits + state.data * 5 +
+    Math.round(state.ship.furthestFromHome / 25) + Math.ceil(state.ship.hull) +
+    (state.relics || 0) * 150 + (state.relaysLinked || 0) * 40 +
+    (state.podsRescued || 0) * 30 + medalsEarned(state) * 50;
+}
+
+function drawVictoryPanel(ctx, state) {
+  if (state.outcome !== 'won') return;
+  ctx.fillStyle = 'rgba(5,8,18,0.4)';
+  ctx.fillRect(0, 0, 1280, 720);
+  const x = 300;
+  const y = 148;
+  const w = 800;
+  const h = 504;
+  const cx = x + w / 2;
+  panel(ctx, x, y, w, h, 'rgba(8,12,24,0.96)');
+  ctx.textAlign = 'center';
+  ctx.font = '700 40px Georgia, serif';
+  ctx.fillStyle = '#ffe9a8';
+  ctx.fillText('✦ SURVEY COMPLETE ✦', cx, y + 56);
+  ctx.font = '600 17px Georgia, serif';
+  ctx.fillStyle = PARCHMENT;
+  ctx.fillText('The sector is charted — the dark has names now.', cx, y + 84);
+  ctx.textAlign = 'left';
+  const stats = [
+    [`Systems charted`, `${state.charted} / ${state.systems.length} · goal ${CHART_TARGET} ✓`],
+    [`Relics recovered`, `${state.relics || 0} / ${RELIC_TARGET} ✓`],
+    [`Relays linked`, `${state.relaysLinked || 0} / 12`],
+    [`Pods rescued`, `${state.podsRescued || 0} / 24`],
+    [`Crew aboard`, `${(state.crew || []).length} / 5`],
+    [`Mission days`, `${state.day}`],
+    [`Credits · survey data`, `${state.credits} cr · ${state.data} data`],
+    [`Farthest from home`, `${Math.round(state.ship.furthestFromHome)} units`],
+  ];
+  let ly = y + 124;
+  ctx.font = '700 16px Georgia, serif';
+  ctx.fillStyle = BRASS;
+  ctx.fillText('THE CHART', x + 36, ly);
+  ly += 26;
+  for (const [label, value] of stats) {
+    ctx.font = '15px Georgia, serif';
+    ctx.fillStyle = DIM;
+    ctx.fillText(label, x + 36, ly);
+    ctx.font = '700 15.5px Georgia, serif';
+    ctx.fillStyle = PARCHMENT;
+    ctx.fillText(value, x + 216, ly);
+    ly += 25;
+  }
+  ly += 6;
+  ctx.font = '700 16px Georgia, serif';
+  ctx.fillStyle = BRASS;
+  ctx.fillText('CREW OF THE SURVEY', x + 36, ly);
+  ly += 24;
+  for (const member of state.crew || []) {
+    ctx.font = '14px Georgia, serif';
+    ctx.fillStyle = PARCHMENT;
+    ctx.fillText(`· ${member.name} — ${member.role}`, x + 36, ly);
+    ly += 20;
+  }
+  const mx = x + 430;
+  ctx.font = '700 16px Georgia, serif';
+  ctx.fillStyle = BRASS;
+  ctx.fillText(`🏅 MEDALS ${medalsEarned(state)}/12`, mx, y + 124);
+  MEDALS.forEach((medal, i) => {
+    const earned = state.medals && state.medals[medal.id];
+    const colX = mx + (i % 2) * 188;
+    const rowY = y + 150 + Math.floor(i / 2) * 31;
+    ctx.font = earned ? '700 13.5px Georgia, serif' : '13.5px Georgia, serif';
+    ctx.fillStyle = earned ? '#ffd98a' : DIM;
+    ctx.fillText(`${earned ? '🏅' : '·'} ${medal.name}`, colX, rowY);
+    ctx.font = '11px Georgia, serif';
+    ctx.fillStyle = earned ? DIM : 'rgba(159,176,204,0.6)';
+    ctx.fillText(medal.detail, colX + 20, rowY + 14);
+  });
+  ctx.textAlign = 'center';
+  ctx.font = '700 19px Georgia, serif';
+  ctx.fillStyle = DIM;
+  ctx.fillText('FINAL SCORE', cx, y + h - 108);
+  ctx.font = '700 48px Georgia, serif';
+  ctx.fillStyle = '#ffe9a8';
+  ctx.fillText(`${victoryScore(state)}`, cx, y + h - 62);
+  ctx.font = '600 14px Georgia, serif';
+  ctx.fillStyle = PARCHMENT;
+  ctx.fillText('R — chart a new sector', cx, y + h - 30);
+  ctx.textAlign = 'left';
 }
 
 export function drawHud(ctx, state, dt) {
   drawShipGauges(ctx, state);
   drawMissionClock(ctx, state);
-  drawMinimap(ctx, state);
-  drawContractPanel(ctx, state);
-  if (!state.codexOpen) drawDiscoveryLog(ctx, state);
-  drawSurveyPanel(ctx, state);
-  drawPrompt(ctx, state);
-  drawDiscoveryMoment(ctx, state, dt);
-  drawBanner(ctx, state, dt);
-  drawCodexPanel(ctx, state);
-  // The stranded warning flies with the ship, not just the chart:
-  // when the planned road outruns the tanks, the HUD says so.
-  if (!state.ship.dockedAt && !state.ship.landedAt && !state.mapOpen) {
-    const plan = planRoute(state);
-    if (plan && plan.strandedRisk) {
-      ctx.textAlign = 'left';
-      ctx.font = '700 15px Georgia, serif';
-      ctx.fillStyle = BAD;
-      ctx.fillText('⚠ STRANDED RISK on the planned route — refuel before the long leg (M)', 30, 268);
+  const docked = Boolean(state.ship.dockedAt);
+  const won = state.outcome === 'won';
+  const landed = Boolean(state.ship.landedAt);
+  if (!docked && !won) {
+    drawMinimap(ctx, state);
+    // On the surface the survey panel holds the left berth and
+    // the land itself holds the right: contract and log wait
+    // for orbit.
+    if (!landed) {
+      drawContractPanel(ctx, state);
+      if (!state.codexOpen) drawDiscoveryLog(ctx, state);
     }
   }
-  if (state.ship.fuel < state.ship.fuelCapacity * 0.2 && !state.ship.landedAt && !state.ship.dockedAt) {
-    ctx.textAlign = 'left';
-    ctx.font = '700 15px Georgia, serif';
-    ctx.fillStyle = BAD;
-    ctx.fillText('⚠ LOW FUEL — find a station or a comet', 30, 196);
-  }
-  if (state.ship.hull < 30 && !state.ship.landedAt) {
-    ctx.textAlign = 'left';
-    ctx.font = '700 15px Georgia, serif';
-    ctx.fillStyle = BAD;
-    ctx.fillText('⚠ HULL CRITICAL — dock for repairs', 30, 220);
-  }
-  if (state.events.stormLeft > 0) {
-    ctx.textAlign = 'left';
-    ctx.font = '700 15px Georgia, serif';
-    ctx.fillStyle = '#ffb45a';
-    ctx.fillText(`☀ SOLAR STORM — scanner halved (${Math.ceil(state.events.stormLeft)}s)`, 30, 244);
-  }
-  if (state.currentRegion && !state.ship.landedAt && !state.ship.dockedAt && !state.mapOpen) {
-    ctx.textAlign = 'left';
-    ctx.font = '700 15px Georgia, serif';
-    ctx.fillStyle = '#cfe8ff';
-    ctx.fillText(`◌ ${state.currentRegion.name} — nebula: scanner dampened, survey data ×2`, 30, 292);
-  }
-  if (state.combat.guardian && !state.mapOpen) {
-    ctx.textAlign = 'left';
-    ctx.font = '700 15px Georgia, serif';
-    ctx.fillStyle = '#ff9a8a';
-    ctx.fillText('⚠ THE WARDEN — break its rings to open the warded relic', 30, 316);
+  drawSurveyPanel(ctx, state);
+  if (!won) drawPrompt(ctx, state);
+  drawDiscoveryMoment(ctx, state, dt);
+  drawBanner(ctx, state, dt);
+  if (!docked && !won) drawCodexPanel(ctx, state);
+  // The warning stack flies with the ship, not just the chart:
+  // when the planned road outruns the tanks, the HUD says so.
+  // The stack yields the left berth to a discovery card and
+  // moves below it, so warnings never write over the card.
+  if (!won) {
+    let warnY = state.banner && state.banner.card ? 552 : 196;
+    const warn = (text, color) => {
+      ctx.textAlign = 'left';
+      ctx.font = '700 15px Georgia, serif';
+      ctx.fillStyle = color;
+      ctx.fillText(text, 30, warnY);
+      warnY += 24;
+    };
+    if (!state.ship.dockedAt && !state.ship.landedAt && !state.mapOpen) {
+      const plan = planRoute(state);
+      if (plan && plan.strandedRisk) {
+        warn('⚠ STRANDED RISK on the planned route — refuel before the long leg (M)', BAD);
+      }
+    }
+    if (state.ship.fuel < state.ship.fuelCapacity * 0.2 && !state.ship.landedAt && !state.ship.dockedAt) {
+      warn('⚠ LOW FUEL — find a station or a comet', BAD);
+    }
+    if (state.ship.hull < 30 && !state.ship.landedAt) {
+      warn('⚠ HULL CRITICAL — dock for repairs', BAD);
+    }
+    if (state.events.stormLeft > 0) {
+      warn(`☀ SOLAR STORM — scanner halved (${Math.ceil(state.events.stormLeft)}s)`, '#ffb45a');
+    }
+    if (state.currentRegion && !state.ship.landedAt && !state.ship.dockedAt && !state.mapOpen) {
+      warn(`◌ ${state.currentRegion.name} — nebula: scanner dampened, survey data ×2`, '#cfe8ff');
+    }
+    if (state.combat.guardian && !state.mapOpen) {
+      warn('⚠ THE WARDEN — break its rings to open the warded relic', '#ff9a8a');
+    }
   }
   drawDockPanel(ctx, state);
   drawSectorMap(ctx, state);
+  drawVictoryPanel(ctx, state);
 }
